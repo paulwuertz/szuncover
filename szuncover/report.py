@@ -43,7 +43,7 @@ def get_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverC
     return report
 
 
-def print_md_collapsible_msg_with_details(msgType, summaryHeader, summaryMsg, msgBody: str):
+def md_collapsible(msgType, summaryHeader, summaryMsg, msgBody: str):
     return f"""
 
 >>> [!{msgType}] {summaryHeader}
@@ -64,7 +64,7 @@ def print_md_collapsible_msg_with_details(msgType, summaryHeader, summaryMsg, ms
 """
 
 
-def print_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverConfig):
+def print_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverConfig, edges):
     logger.info("┌" + 78 * "─" + "┐")
     report = get_report(fn_callee_map, config)
     for thread in report.threads:
@@ -92,6 +92,15 @@ def print_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntry], confi
     logger.warning("* number of functions with missing stacksize in calltree:")
     for thread in report.threads:
         logger.warning(f"\t* {thread.config.thread_entry_name}: {len(thread.errors.missing_stack_sizes)}")
+
+    stats = get_total_missings(fn_callee_map)
+    nr_mapped_edges = sum(len(f.edges) for f in fn_callee_map.values())
+    logger.warning(f"* in {len(fn_callee_map)} functions with {len(edges)} edges:")
+    if nr_mapped_edges != len(edges):
+        logger.warning(f"\t* of {len(edges)} function call only {nr_mapped_edges} could be mapped")
+    logger.warning(f"\t* {len(stats.missing_stack_sizes)} functions with missing stack sizes")
+    logger.warning(f"\t* {len(stats.missing_calls)} functions with missing call matches")
+    logger.warning(f"\t* {len(stats.unresolved_calls)} unresolved dynamic calls")
 
     if report.has_overflows:
         sys.exit(1)
@@ -129,9 +138,7 @@ def print_markdown_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntr
             stackliststr = stackliststr + f"* {c.title} StackSize: {stack_sum} bytes (Sum: {stack_sum})\n"
         threadWarningHeader = f"Worst Calltree for {thread.config.thread_entry_name}"
         threadWarningSummary = f"Is {len(thread.max_stack_call_path)} calls deep, expand for details."
-        warningDetails = print_md_collapsible_msg_with_details(
-            note_type, threadWarningHeader, threadWarningSummary, stackliststr
-        )
+        warningDetails = md_collapsible(note_type, threadWarningHeader, threadWarningSummary, stackliststr)
         logger.info(warningDetails)
 
     logger.info("### Missing information\n\n")
@@ -160,23 +167,16 @@ def print_markdown_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntr
 
     missingWarnSummary = "Expand to see all functions in detail"
     fnStackMissingWarnBody = "\n* " + "\n* ".join(stats.missing_stack_sizes)
-    fnStackMissingWarning = print_md_collapsible_msg_with_details(
-        "warning", "Missing stacksizes", missingWarnSummary, fnStackMissingWarnBody
-    )
+    fnStackMissingWarning = md_collapsible("warning", "Missing stacksizes", missingWarnSummary, fnStackMissingWarnBody)
     logger.info(fnStackMissingWarning)
 
     missingCallsWarnBody = "\n* " + "\n* ".join(call[0] + " -> " + call[1] for call in stats.missing_calls)
-    missingCallsWarning = print_md_collapsible_msg_with_details(
-        "warning", "Unmatched calls", missingWarnSummary, missingCallsWarnBody
-    )
+    missingCallsWarning = md_collapsible("warning", "Unmatched calls", missingWarnSummary, missingCallsWarnBody)
     logger.info(missingCallsWarning)
 
-    fnUnresolvedWarnBody = "\n* " + "\n* ".join(
-        f + " has " + str(x) + " dynamic calls" for f, x in stats.unresolved_calls.items()
-    )
-    fnStackMissingWarning = print_md_collapsible_msg_with_details(
-        "warning", "Dynamic calls", missingWarnSummary, fnUnresolvedWarnBody
-    )
+    fnUnresolvedWarn = [f + " has " + str(x) + " dynamic calls" for f, x in stats.unresolved_calls.items()]
+    fnUnresolvedWarnBody = "\n* " + "\n* ".join(fnUnresolvedWarn)
+    fnStackMissingWarning = md_collapsible("warning", "Dynamic calls", missingWarnSummary, fnUnresolvedWarnBody)
     logger.info(fnStackMissingWarning)
 
     if report.has_overflows:

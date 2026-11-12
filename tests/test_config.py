@@ -2,8 +2,6 @@ import unittest
 
 from szuncover.config import load_config_from_str
 
-from .test_ctx import *
-
 
 class Test_Config(unittest.TestCase):
     def test_parse_graph_minimal(self):

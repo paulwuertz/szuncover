@@ -5,14 +5,15 @@ import importlib.metadata
 import logging
 import sys
 
+from szuncover import diff
 from szuncover.calltree import (
+    add_fn_calls_to_entries,
     get_all_edges_from_vcg_graphs,
     get_vcg_graphs_from_build_dir,
-    map_vcg_call_edges_to_call_entries,
     map_vcg_nodes_to_call_entries,
 )
 from szuncover.config import load_config
-from szuncover.report_output import print_markdown_stack_size_report, print_stack_size_report
+from szuncover.report import print_markdown_stack_size_report, print_stack_size_report, get_report
 
 logger = logging.getLogger()
 version = importlib.metadata.version("szuncover")
@@ -54,6 +55,11 @@ def parse_args():
     )
     argparser.add_argument("--debug", action="store_true", help="Print extra debugging information")
     argparser.add_argument(
+        "--diff",
+        "--ref",
+        help="Directory to generate a second report to compare to the report from the current build_dir",
+    )
+    argparser.add_argument(
         "--markdown_output",
         "--md",
         action="store_true",
@@ -62,6 +68,15 @@ def parse_args():
     argparser.add_argument("--version", action="version", version="%(prog)s " + version)
 
     return argparser.parse_args()
+
+
+def get_report_and_fnmap_from_build_dir(build_dir, config):
+    vcg_graphs = get_vcg_graphs_from_build_dir(build_dir)
+    edges = get_all_edges_from_vcg_graphs(vcg_graphs)
+    call_entries = map_vcg_nodes_to_call_entries(vcg_graphs)
+    fn_callee_map = add_fn_calls_to_entries(call_entries, edges)
+    report = get_report(fn_callee_map, config)
+    return report, fn_callee_map, edges
 
 
 def main():
@@ -79,15 +94,17 @@ def main():
         print("Config file exception, exiting...")
         sys.exit(1)
 
-    vcg_graphs = get_vcg_graphs_from_build_dir(args.build_dir)
-    edges = get_all_edges_from_vcg_graphs(vcg_graphs)
-    call_entries = map_vcg_nodes_to_call_entries(vcg_graphs)
-    fn_callee_map = map_vcg_call_edges_to_call_entries(call_entries, edges)
-
-    if args.markdown_output:
-        print_markdown_stack_size_report(fn_callee_map, conf)
+    _report, fn_callee_map, edges = get_report_and_fnmap_from_build_dir(args.build_dir, conf)
+    if args.diff:
+        if args.markdown_output:
+            diff.print_markdown_stack_size_report(fn_callee_map, conf)
+        else:
+            diff.print_stack_size_report(fn_callee_map, conf, edges)
     else:
-        print_stack_size_report(fn_callee_map, conf)
+        if args.markdown_output:
+            print_markdown_stack_size_report(fn_callee_map, conf)
+        else:
+            print_stack_size_report(fn_callee_map, conf, edges)
 
 
 if __name__ == "__main__":

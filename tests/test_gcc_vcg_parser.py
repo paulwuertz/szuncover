@@ -2,8 +2,6 @@ import unittest
 
 from szuncover.gcc_vcg_parser import VCG_Edge, VCG_Graph, VCG_Label, VCG_Node, VCG_Parser
 
-from .test_ctx import *
-
 
 class Test_VCG_Parser(unittest.TestCase):
     def test_parse_empty_vcg_label(self):

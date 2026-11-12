@@ -89,7 +89,7 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
     return fn_callee_map
 
 
-def map_vcg_call_edges_to_call_entries(
+def add_fn_calls_to_entries(
     fn_callee_map: dict[str, FunctionCalleeEntry], edges: list[VCG_Edge]
 ) -> dict[str, FunctionCalleeEntry]:
     err_unmatched_edges: set[str] = set()
