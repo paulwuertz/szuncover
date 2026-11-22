@@ -1,6 +1,6 @@
 import logging
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from szuncover.calltree import (
     MissingStats,
@@ -16,13 +16,15 @@ logger = logging.getLogger()
 
 
 @dataclass
-class CallGraphReport:
+class FirmwareReport:
+    config: SZuncoverConfig
     threads: list[ThreadStats]
     has_overflows: bool = False
+    fn_callee_map: dict[str, FunctionCalleeEntry] = field(default_factory=dict)
 
 
 def get_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverConfig):
-    report = CallGraphReport(threads=[])
+    report = FirmwareReport(threads=[], config=config, fn_callee_map=fn_callee_map)
     for conf_thread_entry in config.threads:
         thread_name = conf_thread_entry.thread_entry_name
         thread_stack_size = conf_thread_entry.stack_size
@@ -64,9 +66,8 @@ def md_collapsible(msgType, summaryHeader, summaryMsg, msgBody: str):
 """
 
 
-def print_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverConfig, edges):
+def print_stack_size_report(report: FirmwareReport, edges):
     logger.info("┌" + 78 * "─" + "┐")
-    report = get_report(fn_callee_map, config)
     for thread in report.threads:
         thread_fn_name = thread.config.thread_entry_name
         if thread.root:
@@ -93,9 +94,9 @@ def print_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntry], confi
     for thread in report.threads:
         logger.warning(f"\t* {thread.config.thread_entry_name}: {len(thread.errors.missing_stack_sizes)}")
 
-    stats = get_total_missings(fn_callee_map)
-    nr_mapped_edges = sum(len(f.edges) for f in fn_callee_map.values())
-    logger.warning(f"* in {len(fn_callee_map)} functions with {len(edges)} edges:")
+    stats = get_total_missings(report.fn_callee_map)
+    nr_mapped_edges = sum(len(f.edges) for f in report.fn_callee_map.values())
+    logger.warning(f"* in {len(report.fn_callee_map)} functions with {len(edges)} edges:")
     if nr_mapped_edges != len(edges):
         logger.warning(f"\t* of {len(edges)} function call only {nr_mapped_edges} could be mapped")
     logger.warning(f"\t* {len(stats.missing_stack_sizes)} functions with missing stack sizes")
@@ -106,8 +107,7 @@ def print_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntry], confi
         sys.exit(1)
 
 
-def print_markdown_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverConfig):
-    report = get_report(fn_callee_map, config)
+def print_markdown_stack_size_report(report: FirmwareReport):
     logger.info("## Stack check\n\n")
     logger.info("### Stack usage summary\n\n")
     logger.info("| Thread name | Max Stack Use | Usage % | Unresolved calls | Missing stacksizes |")
@@ -116,12 +116,8 @@ def print_markdown_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntr
         thread_fn_name = thread.config.thread_entry_name
         if thread.root:
             logger.info(
-                "| %s | %d | %3.1f %% | %d | %d |",
-                thread_fn_name,
-                thread.root.worst_stack_use,
-                thread.stack_use_percent,
-                len(thread.errors.unresolved_calls),
-                len(thread.errors.missing_stack_sizes),
+                f"| {thread_fn_name} | {thread.root.worst_stack_use} | {thread.stack_use_percent:3.1f}% | "
+                f"{len(thread.errors.unresolved_calls)} | {len(thread.errors.missing_stack_sizes)} |"
             )
         else:
             logger.info(f"| {thread_fn_name:<30} | (function not | found in | build artifacts)   |")
@@ -148,16 +144,16 @@ def print_markdown_stack_size_report(fn_callee_map: dict[str, FunctionCalleeEntr
             f"{len(thread.errors.unresolved_calls.keys())} functions left to resolve. {len(thread.errors.missing_stack_sizes)} functions with missing stack sizes."
         )
 
-    stats = get_total_missings(fn_callee_map)
+    stats = get_total_missings(report.fn_callee_map)
     totalNrDynamicCalls = sum(stats.unresolved_calls.values())
     nrFunctionsWithDynamicCalls = len(stats.unresolved_calls)
     nrFunctionsWithoutStackSize = len(stats.missing_stack_sizes)
     nrFunctionsWithMissingCalls = len(stats.missing_calls)  # TODO zero...
-    nrCalls = sum(len(f.edges) for f in fn_callee_map.values())
+    nrCalls = sum(len(f.edges) for f in report.fn_callee_map.values())
 
     # totalNrResolvedCalls TODO not just count configured but successfully mapped calls
     print("\n**Consider adding or extending a config and add unresolved calls for better results**")
-    print(f"\nThere are in {len(fn_callee_map)} functions and {nrCalls} calls at least:\n")
+    print(f"\nThere are in {len(report.fn_callee_map)} functions and {nrCalls} calls at least:\n")
     print(f"* {totalNrDynamicCalls} dynamic calls in {nrFunctionsWithDynamicCalls} functions")
     print(f"* {nrFunctionsWithoutStackSize} functions without stacksize (often from linked libraries)")
     print(f"* {nrFunctionsWithMissingCalls} function calls which could not be found")

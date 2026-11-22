@@ -13,7 +13,7 @@ from szuncover.calltree import (
     map_vcg_nodes_to_call_entries,
 )
 from szuncover.config import load_config
-from szuncover.report import print_markdown_stack_size_report, print_stack_size_report, get_report
+from szuncover.report import get_report, print_markdown_stack_size_report, print_stack_size_report
 
 logger = logging.getLogger()
 version = importlib.metadata.version("szuncover")
@@ -76,7 +76,7 @@ def get_report_and_fnmap_from_build_dir(build_dir, config):
     call_entries = map_vcg_nodes_to_call_entries(vcg_graphs)
     fn_callee_map = add_fn_calls_to_entries(call_entries, edges)
     report = get_report(fn_callee_map, config)
-    return report, fn_callee_map, edges
+    return report, edges
 
 
 def main():
@@ -94,17 +94,18 @@ def main():
         print("Config file exception, exiting...")
         sys.exit(1)
 
-    _report, fn_callee_map, edges = get_report_and_fnmap_from_build_dir(args.build_dir, conf)
+    report, edges = get_report_and_fnmap_from_build_dir(args.build_dir, conf)
     if args.diff:
+        ref_report, ref_edges = get_report_and_fnmap_from_build_dir(args.diff, conf)
         if args.markdown_output:
-            diff.print_markdown_stack_size_report(fn_callee_map, conf)
+            diff.print_markdown_stack_size_report(report, ref_report, conf)
         else:
-            diff.print_stack_size_report(fn_callee_map, conf, edges)
+            diff.print_stack_size_report(report, ref_report, conf, edges, ref_edges)
     else:
         if args.markdown_output:
-            print_markdown_stack_size_report(fn_callee_map, conf)
+            print_markdown_stack_size_report(report, conf)
         else:
-            print_stack_size_report(fn_callee_map, conf, edges)
+            print_stack_size_report(report, edges)
 
 
 if __name__ == "__main__":
