@@ -103,7 +103,7 @@ def main():
             diff.print_stack_size_report(report, ref_report, conf, edges, ref_edges)
     else:
         if args.markdown_output:
-            print_markdown_stack_size_report(report, conf)
+            print_markdown_stack_size_report(report)
         else:
             print_stack_size_report(report, edges)
 

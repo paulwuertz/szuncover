@@ -10,9 +10,17 @@ from szuncover.calltree import (
     reset_node_visits,
 )
 from szuncover.config import SZuncoverConfig
-from szuncover.gcc_vcg_parser import FunctionCalleeEntry
+from szuncover.gcc_vcg_parser import FunctionCalleeEntry, VCG_Edge
 
 logger = logging.getLogger()
+
+REPORT_TABLE_COLUMNS: list[tuple[str, int, str]] = [
+    ("Thread", 28, "<"),
+    ("Max Use", 7, ">"),
+    ("Size", 7, ">"),
+    ("Use %", 7, ">"),
+    ("Usage", 20, "<"),
+]
 
 
 @dataclass
@@ -21,6 +29,69 @@ class FirmwareReport:
     threads: list[ThreadStats]
     has_overflows: bool = False
     fn_callee_map: dict[str, FunctionCalleeEntry] = field(default_factory=dict)
+
+
+def format_progressbar(stack_use_percent: float) -> str:
+    filled = min(20, max(0, int(stack_use_percent / 100.0 * 20)))
+    empty = 20 - filled
+    return f"{filled * '█'}{empty * '-'}"
+
+
+def abbreviate_middle(text: str, max_len: int) -> str:
+    if max_len <= 0:
+        return ""
+    if len(text) <= max_len:
+        return text
+    if max_len <= 3:
+        return "." * max_len
+    keep = max_len - 3
+    left = (keep + 1) // 2
+    right = keep - left
+    if right == 0:
+        return f"{text[:left]}..."
+    return f"{text[:left]}...{text[-right:]}"
+
+
+def format_cell(text: str, width: int, align: str) -> str:
+    abbreviated = abbreviate_middle(text, width)
+    if align == ">":
+        return f"{abbreviated:>{width}}"
+    return f"{abbreviated:<{width}}"
+
+
+def format_framed_table(
+    columns: list[tuple[str, int, str]],
+    rows: list[list[str]],
+) -> list[str]:
+    top_border = "┌" + "┬".join("─" * (width + 2) for _, width, _ in columns) + "┐"
+    header_separator = "├" + "┼".join("─" * (width + 2) for _, width, _ in columns) + "┤"
+    bottom_border = "└" + "┴".join("─" * (width + 2) for _, width, _ in columns) + "┘"
+
+    header_cells = [format_cell(title, width, align) for title, width, align in columns]
+    header_line = "│" + "│".join(f" {cell} " for cell in header_cells) + "│"
+
+    lines = [top_border, header_line, header_separator]
+    for row in rows:
+        formatted_cells = [format_cell(value, width, align) for value, (_, width, align) in zip(row, columns)]
+        lines.append("│" + "│".join(f" {cell} " for cell in formatted_cells) + "│")
+    lines.append(bottom_border)
+    return lines
+
+
+def format_calltree_markdown(thread: ThreadStats, heading: str = "Calltree") -> str:
+    if not thread.root or not thread.max_stack_call_path:
+        return f"**{heading}**: not available\n"
+    stack_sum = 0
+    lines = [
+        f"**{heading}** ({len(thread.max_stack_call_path)} calls deep, total {thread.root.worst_stack_use} bytes):\n"
+    ]
+    for entry in thread.max_stack_call_path:
+        stack_size = (
+            entry.node.label.stack_size if entry.node.label and isinstance(entry.node.label.stack_size, int) else 0
+        )
+        stack_sum += stack_size
+        lines.append(f"* {entry.title} StackSize: {stack_size} bytes (Sum: {stack_sum})")
+    return "\n".join(lines) + "\n"
 
 
 def get_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverConfig):
@@ -66,21 +137,21 @@ def md_collapsible(msgType, summaryHeader, summaryMsg, msgBody: str):
 """
 
 
-def print_stack_size_report(report: FirmwareReport, edges):
-    logger.info("┌" + 78 * "─" + "┐")
+def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge] | None = None):
+    rows: list[list[str]] = []
     for thread in report.threads:
         thread_fn_name = thread.config.thread_entry_name
+        limit_str = str(thread.config.stack_size)
         if thread.root:
-            progressbar_20_full = int(thread.stack_use_percent / 100.0 * 20)
-            progressbar_20_empty = 20 - progressbar_20_full
-            # │ log_process_thread_func   - 100.0% - 11111/22222 - │███████████████-----│
-            logger.info(
-                f"│ {thread_fn_name:<30} - ({f'{thread.stack_use_percent:.1f}':>5}%) {thread.root.worst_stack_use:>6}"
-                f"/{thread.config.stack_size:>6} │{progressbar_20_full * '█'}{progressbar_20_empty * '-'}│"
-            )
+            used_str = str(thread.root.worst_stack_use)
+            pct_str = f"{thread.stack_use_percent:.1f}%"
+            bar = format_progressbar(thread.stack_use_percent)
+            rows.append([thread_fn_name, used_str, limit_str, pct_str, bar])
         else:
-            logger.info(f"│ {thread_fn_name:<30} - (function not found in build artifacts)     │")
-    logger.info("└" + 78 * "─" + "┘")
+            rows.append([thread_fn_name, "missing", limit_str, "N/A", format_progressbar(0.0)])
+
+    for line in format_framed_table(REPORT_TABLE_COLUMNS, rows):
+        logger.info(line)
 
     logger.warning("WARNING: Given calltree info may limit this analysis: ")
     logger.warning("* number of functions with unresolved calls in thread:")
@@ -96,8 +167,9 @@ def print_stack_size_report(report: FirmwareReport, edges):
 
     stats = get_total_missings(report.fn_callee_map)
     nr_mapped_edges = sum(len(f.edges) for f in report.fn_callee_map.values())
-    logger.warning(f"* in {len(report.fn_callee_map)} functions with {len(edges)} edges:")
-    if nr_mapped_edges != len(edges):
+    edge_count = len(edges) if edges is not None else nr_mapped_edges
+    logger.warning(f"* in {len(report.fn_callee_map)} functions with {edge_count} edges:")
+    if edges is not None and nr_mapped_edges != len(edges):
         logger.warning(f"\t* of {len(edges)} function call only {nr_mapped_edges} could be mapped")
     logger.warning(f"\t* {len(stats.missing_stack_sizes)} functions with missing stack sizes")
     logger.warning(f"\t* {len(stats.missing_calls)} functions with missing call matches")
@@ -127,11 +199,7 @@ def print_markdown_stack_size_report(report: FirmwareReport):
         if not thread.root:
             continue
         note_type = "caution" if thread.has_overflows else "warning"
-        stack_sum, stackliststr = 0, "Calltree\n\n"
-        for c in thread.max_stack_call_path:
-            stack_size = c.node.label.stack_size or 0
-            stack_sum += stack_size
-            stackliststr = stackliststr + f"* {c.title} StackSize: {stack_sum} bytes (Sum: {stack_sum})\n"
+        stackliststr = format_calltree_markdown(thread, "Calltree")
         threadWarningHeader = f"Worst Calltree for {thread.config.thread_entry_name}"
         threadWarningSummary = f"Is {len(thread.max_stack_call_path)} calls deep, expand for details."
         warningDetails = md_collapsible(note_type, threadWarningHeader, threadWarningSummary, stackliststr)

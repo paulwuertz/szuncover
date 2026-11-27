@@ -9,7 +9,13 @@ from szuncover.calltree import (
 )
 from szuncover.config import SZuncoverConfig, ThreadConfig
 from szuncover.gcc_vcg_parser import GCC_INDIRECT_CALL_LABEL, VCG_Edge
-from szuncover.report import FirmwareReport, md_collapsible
+from szuncover.report import (
+    FirmwareReport,
+    format_calltree_markdown,
+    format_framed_table,
+    format_progressbar,
+    md_collapsible,
+)
 
 logger = logging.getLogger()
 
@@ -71,106 +77,6 @@ def _format_signed_float(value: float) -> str:
     if abs(value) < 0.05:
         return "0.0"
     return f"{value:+.1f}"
-
-
-def _format_progressbar(stack_use_percent: float) -> str:
-    filled = min(20, max(0, int(stack_use_percent / 100.0 * 20)))
-    empty = 20 - filled
-    return f"{filled * '█'}{empty * '-'}"
-
-
-def _abbreviate_middle(text: str, max_len: int) -> str:
-    if max_len <= 0:
-        return ""
-    if len(text) <= max_len:
-        return text
-    if max_len <= 3:
-        return "." * max_len
-    keep = max_len - 3
-    left = (keep + 1) // 2
-    right = keep - left
-    if right == 0:
-        return f"{text[:left]}..."
-    return f"{text[:left]}...{text[-right:]}"
-
-
-def _format_cell(text: str, width: int, align: str) -> str:
-    abbreviated = _abbreviate_middle(text, width)
-    if align == ">":
-        return f"{abbreviated:>{width}}"
-    return f"{abbreviated:<{width}}"
-
-
-def _format_framed_table(
-    columns: list[tuple[str, int, str]],
-    rows: list[list[str]],
-) -> list[str]:
-    top_border = "┌" + "┬".join("─" * (width + 2) for _, width, _ in columns) + "┐"
-    header_separator = "├" + "┼".join("─" * (width + 2) for _, width, _ in columns) + "┤"
-    bottom_border = "└" + "┴".join("─" * (width + 2) for _, width, _ in columns) + "┘"
-
-    header_cells = [_format_cell(title, width, align) for title, width, align in columns]
-    header_line = "│" + "│".join(f" {cell} " for cell in header_cells) + "│"
-
-    lines = [top_border, header_line, header_separator]
-    for row in rows:
-        formatted_cells = [_format_cell(value, width, align) for value, (_, width, align) in zip(row, columns)]
-        lines.append("│" + "│".join(f" {cell} " for cell in formatted_cells) + "│")
-    lines.append(bottom_border)
-    return lines
-
-
-def _abbreviate_middle(text: str, max_len: int) -> str:
-    if len(text) <= max_len:
-        return text
-    keep = max_len - 3
-    left = (keep + 1) // 2
-    right = keep - left
-    if right <= 0:
-        return f"{text[:left]}..."
-    return f"{text[:left]}...{text[-right:]}"
-
-
-def _format_cell(text: str, width: int, align: str) -> str:
-    abbreviated = _abbreviate_middle(text, width)
-    if align == ">":
-        return f"{abbreviated:>{width}}"
-    return f"{abbreviated:<{width}}"
-
-
-def _format_framed_table(
-    columns: list[tuple[str, int, str]],
-    rows: list[list[str]],
-) -> list[str]:
-    top_border = "┌" + "┬".join("─" * (width + 2) for _, width, _ in columns) + "┐"
-    header_separator = "├" + "┼".join("─" * (width + 2) for _, width, _ in columns) + "┤"
-    bottom_border = "└" + "┴".join("─" * (width + 2) for _, width, _ in columns) + "┘"
-
-    header_cells = [_format_cell(title, width, align) for title, width, align in columns]
-    header_line = "│" + "│".join(f" {cell} " for cell in header_cells) + "│"
-
-    lines = [top_border, header_line, header_separator]
-    for row in rows:
-        formatted_cells = [_format_cell(value, width, align) for value, (_, width, align) in zip(row, columns)]
-        lines.append("│" + "│".join(f" {cell} " for cell in formatted_cells) + "│")
-    lines.append(bottom_border)
-    return lines
-
-
-def _format_calltree_markdown(thread: ThreadStats, heading: str) -> str:
-    if not thread.root or not thread.max_stack_call_path:
-        return f"**{heading}**: not available\n"
-    stack_sum = 0
-    lines = [
-        f"**{heading}** ({len(thread.max_stack_call_path)} calls deep, total {thread.root.worst_stack_use} bytes):\n"
-    ]
-    for entry in thread.max_stack_call_path:
-        stack_size = (
-            entry.node.label.stack_size if entry.node.label and isinstance(entry.node.label.stack_size, int) else 0
-        )
-        stack_sum += stack_size
-        lines.append(f"* {entry.title} StackSize: {stack_size} bytes (Sum: {stack_sum})")
-    return "\n".join(lines) + "\n"
 
 
 def get_diff_report(
@@ -275,22 +181,22 @@ def print_stack_size_report(
             diff_bytes_str = _format_signed_int(thread.stack_use_diff or 0)
             curr_pct_str = f"{thread.current.stack_use_percent:.1f}%"
             diff_pct_str = f"{_format_signed_float(thread.stack_use_percent_diff or 0.0)}%"
-            bar = _format_progressbar(thread.current.stack_use_percent)
+            bar = format_progressbar(thread.current.stack_use_percent)
             rows.append([thread_fn_name, ref_use, curr_use, diff_bytes_str, limit_str, curr_pct_str, diff_pct_str, bar])
         elif thread.current.root:
             curr_use = str(thread.current.root.worst_stack_use)
             curr_pct_str = f"{thread.current.stack_use_percent:.1f}%"
-            bar = _format_progressbar(thread.current.stack_use_percent)
+            bar = format_progressbar(thread.current.stack_use_percent)
             rows.append([thread_fn_name, "N/A", curr_use, "new", limit_str, curr_pct_str, "new", bar])
         elif thread.ref.root:
             ref_use = str(thread.ref.root.worst_stack_use)
-            bar = _format_progressbar(0.0)
+            bar = format_progressbar(0.0)
             rows.append([thread_fn_name, ref_use, "N/A", "removed", limit_str, "N/A", "removed", bar])
         else:
-            bar = _format_progressbar(0.0)
+            bar = format_progressbar(0.0)
             rows.append([thread_fn_name, "N/A", "N/A", "missing", limit_str, "N/A", "N/A", bar])
 
-    for line in _format_framed_table(DIFF_TABLE_COLUMNS, rows):
+    for line in format_framed_table(DIFF_TABLE_COLUMNS, rows):
         logger.info(line)
 
     if diff_report.changed_functions:
@@ -406,9 +312,9 @@ def print_markdown_stack_size_report(
 
         body_parts = []
         if thread.current.root:
-            body_parts.append(_format_calltree_markdown(thread.current, "Current Calltree"))
+            body_parts.append(format_calltree_markdown(thread.current, "Current Calltree"))
         if thread.ref.root:
-            body_parts.append(_format_calltree_markdown(thread.ref, "Reference Calltree"))
+            body_parts.append(format_calltree_markdown(thread.ref, "Reference Calltree"))
 
         header = f"Worst Calltree diff for {thread.config.thread_entry_name}"
         if thread.current.root and thread.ref.root:
