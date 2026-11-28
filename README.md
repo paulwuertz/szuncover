@@ -61,3 +61,14 @@ WARNING: Given calltree info may limit this analysis:
 ## Running Tests
 
 python -m unittest
+
+## Documentation
+
+Documentation is built with Sphinx for [Read the Docs](https://szuncover.readthedocs.io/) (configured via `.readthedocs.yaml` and verified in GitHub Actions CI).
+
+To build the HTML documentation locally:
+
+```bash
+pip install -r docs/requirements.txt -e .
+make docs
+```

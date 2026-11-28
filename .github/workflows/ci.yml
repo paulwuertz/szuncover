@@ -44,6 +44,35 @@ jobs:
         run: |
           uv run -- ruff check .
 
+  docs:
+    # build Read the Docs Sphinx documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install documentation dependencies
+        run: |
+          uv pip install -r docs/requirements.txt -e .
+
+      - name: Build Read the Docs HTML documentation
+        run: |
+          sphinx-build -W --keep-going -b html docs docs/_build/html
+
+      - name: Upload documentation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-html
+          path: docs/_build/html
+
   build:
     runs-on: ${{ matrix.os }}
     strategy:

@@ -1,0 +1,122 @@
+Installation & Usage
+====================
+
+Installation
+------------
+
+Install ``szuncover`` from PyPI:
+
+.. code-block:: bash
+
+   pip install szuncover
+
+Or run directly from a source checkout using ``uv``:
+
+.. code-block:: bash
+
+   uv sync
+   uv run -- szuncover --help
+
+Compiling Firmware with Callgraph Info
+--------------------------------------
+
+``szuncover`` requires GCC ``.ci`` (VCG callgraph) files containing stack usage (``su``) and dynamic
+allocation (``da``) markers. Enable ``-fcallgraph-info=su,da`` in your firmware build:
+
+**CMake:**
+
+.. code-block:: cmake
+
+   target_compile_options(app PRIVATE -fcallgraph-info=su,da)
+
+**Zephyr RTOS (prj.conf / CMakeLists.txt):**
+
+.. code-block:: cmake
+
+   zephyr_compile_options(-fcallgraph-info=su,da)
+
+After building, GCC writes a ``.ci`` file alongside each compiled object file inside your build directory.
+
+Single-Build Stack Analysis
+---------------------------
+
+Run ``szuncover`` against a firmware build directory and thread configuration file:
+
+.. code-block:: bash
+
+   szuncover --build_dir ./build --config_file config.json
+
+Example terminal output:
+
+.. code-block:: text
+
+   ┌──────────────────────────────┬─────────┬─────────┬─────────┬──────────────────────┐
+   │ Thread                       │ Max Use │    Size │   Use % │ Usage                │
+   ├──────────────────────────────┼─────────┼─────────┼─────────┼──────────────────────┤
+   │ bg_thread_main               │     696 │    1024 │   68.0% │ █████████████------- │
+   │ gs_usb_tx_thread             │     704 │    1024 │   68.8% │ █████████████------- │
+   │ gs_usb_rx_thread             │     616 │    1024 │   60.2% │ ████████████-------- │
+   │ log_process_thread_func      │     264 │     768 │   34.4% │ ██████-------------- │
+   └──────────────────────────────┴─────────┴─────────┴─────────┴──────────────────────┘
+
+Comparing Two Firmware Builds
+-----------------------------
+
+Pass ``--diff`` (or ``--ref``) pointing to a baseline build directory to compare stack usage deltas
+between the reference build and ``--build_dir``:
+
+.. code-block:: bash
+
+   szuncover --build_dir ./build-pr --ref ./build-main --config_file config.json
+
+Example terminal diff output:
+
+.. code-block:: text
+
+   ┌──────────────────────────────┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┬──────────────────────┐
+   │ Thread                       │     Ref │ Current │    Diff │    Size │   Use % │  Diff % │ Usage                │
+   ├──────────────────────────────┼─────────┼─────────┼─────────┼─────────┼─────────┼─────────┼──────────────────────┤
+   │ thread_a                     │      80 │     112 │     +32 │     256 │   43.8% │  +12.5% │ ████████------------ │
+   │ thread_b                     │      80 │      48 │     -32 │     128 │   37.5% │  -25.0% │ ███████------------- │
+   │ added_fn                     │     N/A │      24 │     new │      64 │   37.5% │     new │ ███████------------- │
+   │ removed_fn                   │      16 │     N/A │ removed │      64 │     N/A │ removed │ -------------------- │
+   └──────────────────────────────┴─────────┴─────────┴─────────┴─────────┴─────────┴─────────┴──────────────────────┘
+
+Markdown Reports for CI
+-----------------------
+
+Add ``--markdown_output`` (or ``--md``) to emit GitLab-flavored Markdown with collapsible calltrees,
+changed function tables, and missing callgraph diagnostics:
+
+.. code-block:: bash
+
+   szuncover --build_dir ./build --config_file config.json --md > stack_report.md
+   szuncover --build_dir ./build-pr --ref ./build-main --config_file config.json --md > stack_diff.md
+
+Command-Line Options
+--------------------
+
+``--build_dir <DIR>``
+   *(Required)* Firmware build directory searched recursively for ``*.ci`` callgraph files.
+
+``--config_file <FILE>``
+   *(Required)* Path to the JSON configuration file listing threads and dynamic call resolutions.
+
+``--diff <DIR>``, ``--ref <DIR>``
+   Reference firmware build directory used as the baseline when generating a stack usage diff report.
+
+``--markdown_output``, ``--md``
+   Print the report in GitLab-flavored Markdown instead of the terminal table format.
+
+``--debug``
+   Enable verbose debug logging (such as unmatched VCG edges).
+
+``--version``
+   Print the installed ``szuncover`` version and exit.
+
+Exit Codes
+----------
+
+* ``0``: Analysis completed and all configured threads are below their stack size limits.
+* ``1``: Configuration file failed to load, or at least one thread's worst-case stack usage is greater than
+  or equal to its configured ``stack_size`` in the current build.
