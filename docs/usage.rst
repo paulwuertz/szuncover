@@ -84,6 +84,20 @@ Example terminal diff output:
    │ removed_fn                   │      16 │     N/A │ removed │      64 │     N/A │ removed │ -------------------- │
    └──────────────────────────────┴─────────┴─────────┴─────────┴─────────┴─────────┴─────────┴──────────────────────┘
 
+Multi-Board Reports
+-------------------
+
+Pass ``--boardreport`` with a quoted path containing a single ``*`` wildcard to analyze multiple board
+builds at once (for example Zephyr ``twister-out/*`` or ``builds/*/zephyr``). Each expanded folder at the
+``*`` position is treated as a board build named after that folder:
+
+.. code-block:: bash
+
+   szuncover --boardreport "./twister-out/*" --config_file config.json --md > board_report.md
+
+In Markdown mode, each configured thread is rendered in its own table with one row per board showing stack
+usage and missing callgraph stats.
+
 Markdown Reports for CI
 -----------------------
 

@@ -41,6 +41,14 @@ Build Diff Reports (``szuncover.diff``)
    :undoc-members:
    :show-inheritance:
 
+Multi-Board Reports (``szuncover.boardreport``)
+-----------------------------------------------
+
+.. automodule:: szuncover.boardreport
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 CLI Entrypoint (``szuncover.szuncover``)
 ----------------------------------------
 

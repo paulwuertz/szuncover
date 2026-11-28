@@ -140,7 +140,8 @@ szuncover --build_dir ./build-pr --ref ./build-main --config_file config.json --
 
 | Flag | Description |
 | :--- | :--- |
-| `--build_dir <DIR>` | **(Required)** Firmware build directory searched recursively for `*.ci` files. |
+| `--build_dir <DIR>` | **(Required unless `--boardreport`)** Firmware build directory searched recursively for `*.ci` files. |
+| `--boardreport <PATTERN>` | Wildcard path with one `*` (e.g. `"twister-out/*"`) generating per-thread tables across board builds. |
 | `--config_file <FILE>` | **(Required)** JSON configuration file defining thread budgets and dynamic calls. |
 | `--diff <DIR>`, `--ref <DIR>` | Reference build directory to compare against `--build_dir`. |
 | `--markdown_output`, `--md` | Emit GitLab-flavored Markdown instead of terminal tables. |

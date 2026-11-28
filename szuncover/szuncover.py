@@ -5,7 +5,7 @@ import importlib.metadata
 import logging
 import sys
 
-from szuncover import diff
+from szuncover import boardreport, diff
 from szuncover.calltree import (
     add_fn_calls_to_entries,
     get_all_edges_from_vcg_graphs,
@@ -27,10 +27,14 @@ def parse_args():
         formatter_class=argparse.RawTextHelpFormatter,
     )
 
-    argparser.add_argument(
+    build_target_group = argparser.add_mutually_exclusive_group(required=True)
+    build_target_group.add_argument(
         "--build_dir",
-        required=True,
         help="Directory where the firmware is build and .ci files containing call and stack size information are searched",
+    )
+    build_target_group.add_argument(
+        "--boardreport",
+        help="Wildcard path with one '*' matching multiple board build directories (e.g. 'twister-out/*')",
     )
     argparser.add_argument(
         "--config_file",
@@ -93,6 +97,16 @@ def main():
     if not conf:
         print("Config file exception, exiting...")
         sys.exit(1)
+
+    if args.boardreport:
+        if args.diff:
+            logger.error("--diff cannot be combined with --boardreport")
+            sys.exit(1)
+        if args.markdown_output:
+            boardreport.print_markdown_stack_size_report(args.boardreport, conf)
+        else:
+            boardreport.print_stack_size_report(args.boardreport, conf)
+        return
 
     report, edges = get_report_and_fnmap_from_build_dir(args.build_dir, conf)
     if args.diff:
