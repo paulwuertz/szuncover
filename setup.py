@@ -32,7 +32,11 @@ setuptools.setup(
     packages=setuptools.find_packages(where="szuncover"),
     package_dir={"": "szuncover"},
     classifiers=[
+        "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3 :: Only",
+        "Programming Language :: Python :: 3.12",
+        "Programming Language :: Python :: 3.13",
+        "Programming Language :: Python :: 3.14",
         "License :: OSI Approved :: Apache Software License",
         "Operating System :: POSIX :: Linux",
         "Operating System :: MacOS :: MacOS X",

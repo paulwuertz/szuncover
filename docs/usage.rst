@@ -31,8 +31,10 @@ allocation (``da``) markers. Enable ``-fcallgraph-info=su,da`` in your firmware 
 
 **Zephyr RTOS (prj.conf / CMakeLists.txt):**
 
-.. code-block:: cmake
+.. code-block:: text
 
+   - TODO need to open PR to add `su,da` annotations
+   add CONFIG_CALLGRAPH_INFO=y to your KConfig or build with -DCONFIG_CALLGRAPH_INFO=y
    zephyr_compile_options(-fcallgraph-info=su,da)
 
 After building, GCC writes a ``.ci`` file alongside each compiled object file inside your build directory.
