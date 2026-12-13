@@ -6,6 +6,7 @@ from szuncover.calltree import (
     NO_WORST_STACK_SIZE_YET,
     ThreadStats,
     get_total_missings,
+    normalize_fn_name,
 )
 from szuncover.config import SZuncoverConfig, ThreadConfig
 from szuncover.gcc_vcg_parser import GCC_INDIRECT_CALL_LABEL, VCG_Edge
@@ -166,8 +167,8 @@ def print_stack_size_report(
     report: FirmwareReport,
     ref_report: FirmwareReport,
     config: SZuncoverConfig,
-    edges: list[VCG_Edge] | None = None,
-    ref_edges: list[VCG_Edge] | None = None,
+    edges: list[VCG_Edge],
+    ref_edges: list[VCG_Edge],
 ) -> CallGraphDiffReport:
     diff_report = get_diff_report(report, ref_report, config)
 
@@ -234,26 +235,31 @@ def print_stack_size_report(
             f"({_format_signed_int(thread.missing_stack_sizes_diff)})"
         )
 
-    curr_stats = get_total_missings(report.fn_callee_map)
-    ref_stats = get_total_missings(ref_report.fn_callee_map)
-    curr_edge_count = len(edges) if edges is not None else sum(len(f.edges) for f in report.fn_callee_map.values())
-    ref_edge_count = (
-        len(ref_edges) if ref_edges is not None else sum(len(f.edges) for f in ref_report.fn_callee_map.values())
+    curr_stats = get_total_missings(report.fn_callee_map, report.config.dynamic_calls)
+    ref_stats = get_total_missings(ref_report.fn_callee_map, ref_report.config.dynamic_calls)
+    mapped_edges = sum(
+        1 for e in edges if normalize_fn_name(e.sourcename, report.fn_callee_map) in report.fn_callee_map
     )
-    curr_mapped_edges = sum(len(f.edges) for f in report.fn_callee_map.values())
 
     logger.warning(
         f"* in {len(ref_report.fn_callee_map)} -> {len(report.fn_callee_map)} functions with "
-        f"{ref_edge_count} -> {curr_edge_count} edges:"
+        f"{len(ref_edges)} -> {len(edges)} edges:"
     )
-    if edges is not None and curr_mapped_edges != len(edges):
-        logger.warning(f"\t* of {len(edges)} function calls only {curr_mapped_edges} could be mapped")
+    if edges is not None and mapped_edges != len(edges):
+        logger.warning(f"\t* of {len(edges)} function calls only {mapped_edges} could be mapped")
     logger.warning(
         f"\t* {len(ref_stats.missing_stack_sizes)} -> {len(curr_stats.missing_stack_sizes)} "
         f"functions with missing stack sizes\n"
         f"\t* {len(ref_stats.missing_calls)} -> {len(curr_stats.missing_calls)} functions with missing call matches\n"
         f"\t* {len(ref_stats.unresolved_calls)} -> {len(curr_stats.unresolved_calls)} unresolved dynamic calls\n"
     )
+    if ref_stats.missing_dynamic_callers or curr_stats.missing_dynamic_callers:
+        logger.warning(
+            f"\t* {len(ref_stats.missing_dynamic_callers)} -> {len(curr_stats.missing_dynamic_callers)} "
+            f"configured dynamic call callers not found in any .ci file:\n"
+        )
+        for caller in sorted(curr_stats.missing_dynamic_callers):
+            logger.warning(f"\t\t* {caller}")
 
     if diff_report.has_overflows:
         sys.exit(1)
@@ -369,8 +375,8 @@ def print_markdown_stack_size_report(
             f"{len(thread.current.errors.missing_stack_sizes)} functions with missing stack sizes."
         )
 
-    curr_stats = get_total_missings(report.fn_callee_map)
-    ref_stats = get_total_missings(ref_report.fn_callee_map)
+    curr_stats = get_total_missings(report.fn_callee_map, report.config.dynamic_calls)
+    ref_stats = get_total_missings(ref_report.fn_callee_map, ref_report.config.dynamic_calls)
     curr_calls = sum(len(f.edges) for f in report.fn_callee_map.values())
     ref_calls = sum(len(f.edges) for f in ref_report.fn_callee_map.values())
 
@@ -383,6 +389,21 @@ def print_markdown_stack_size_report(
         f"functions without stacksize (often from linked libraries)\n"
         f"* {len(ref_stats.missing_calls)} -> {len(curr_stats.missing_calls)} function calls which could not be found\n"
     )
+    if ref_stats.missing_dynamic_callers or curr_stats.missing_dynamic_callers:
+        logger.info(
+            f"* {len(ref_stats.missing_dynamic_callers)} -> {len(curr_stats.missing_dynamic_callers)} "
+            f"configured dynamic call callers not found in any .ci file\n"
+        )
+    if curr_stats.missing_dynamic_callers:
+        missing_dyn_body = "\n* " + "\n* ".join(sorted(curr_stats.missing_dynamic_callers))
+        logger.info(
+            md_collapsible(
+                "warning",
+                "Configured dynamic callers not found",
+                "Expand to see callers not found in current build",
+                missing_dyn_body,
+            )
+        )
 
     if diff_report.has_overflows:
         sys.exit(1)

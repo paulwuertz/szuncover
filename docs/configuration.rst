@@ -68,3 +68,5 @@ reports explicitly at the end of every run:
   scanned build directory (for example precompiled C runtime, libc, or vendor SDK archives). Their own frame
   contribution defaults to ``0`` bytes while still being flagged in warnings.
 * **Missing call matches**: Outgoing call edges targeting symbols that do not appear in any parsed ``.ci`` node.
+* **Configured dynamic callers not found**: Functions listed as a ``caller`` in ``dynamic_calls`` that could
+  not be found in any parsed ``.ci`` file.

@@ -7,6 +7,7 @@ from szuncover.calltree import (
     ThreadStats,
     deepest_call_tree,
     get_total_missings,
+    normalize_fn_name,
     reset_node_visits,
 )
 from szuncover.config import SZuncoverConfig
@@ -137,7 +138,7 @@ def md_collapsible(msgType, summaryHeader, summaryMsg, msgBody: str):
 """
 
 
-def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge] | None = None):
+def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge]):
     rows: list[list[str]] = []
     for thread in report.threads:
         thread_fn_name = thread.config.thread_entry_name
@@ -165,8 +166,10 @@ def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge] | None
     for thread in report.threads:
         logger.warning(f"\t* {thread.config.thread_entry_name}: {len(thread.errors.missing_stack_sizes)}")
 
-    stats = get_total_missings(report.fn_callee_map)
-    nr_mapped_edges = sum(len(f.edges) for f in report.fn_callee_map.values())
+    stats = get_total_missings(report.fn_callee_map, report.config.dynamic_calls)
+    nr_mapped_edges = sum(
+        1 for e in edges if normalize_fn_name(e.sourcename, report.fn_callee_map) in report.fn_callee_map
+    )
     edge_count = len(edges) if edges is not None else nr_mapped_edges
     logger.warning(f"* in {len(report.fn_callee_map)} functions with {edge_count} edges:")
     if edges is not None and nr_mapped_edges != len(edges):
@@ -174,6 +177,11 @@ def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge] | None
     logger.warning(f"\t* {len(stats.missing_stack_sizes)} functions with missing stack sizes")
     logger.warning(f"\t* {len(stats.missing_calls)} functions with missing call matches")
     logger.warning(f"\t* {len(stats.unresolved_calls)} unresolved dynamic calls")
+    if stats.missing_dynamic_callers:
+        nr_unfound_dyn_calls = len(stats.missing_dynamic_callers)
+        logger.warning(f"\t* {nr_unfound_dyn_calls} configured dynamic call callers not found in any .ci file:")
+        for caller in sorted(stats.missing_dynamic_callers):
+            logger.warning(f"\t\t* {caller}")
 
     if report.has_overflows:
         sys.exit(1)
@@ -212,11 +220,12 @@ def print_markdown_stack_size_report(report: FirmwareReport):
             f"{len(thread.errors.unresolved_calls.keys())} functions left to resolve. {len(thread.errors.missing_stack_sizes)} functions with missing stack sizes."
         )
 
-    stats = get_total_missings(report.fn_callee_map)
+    stats = get_total_missings(report.fn_callee_map, report.config.dynamic_calls)
     totalNrDynamicCalls = sum(stats.unresolved_calls.values())
     nrFunctionsWithDynamicCalls = len(stats.unresolved_calls)
     nrFunctionsWithoutStackSize = len(stats.missing_stack_sizes)
     nrFunctionsWithMissingCalls = len(stats.missing_calls)  # TODO zero...
+    nrMissingDynamicCallers = len(stats.missing_dynamic_callers)
     nrCalls = sum(len(f.edges) for f in report.fn_callee_map.values())
 
     # totalNrResolvedCalls TODO not just count configured but successfully mapped calls
@@ -225,6 +234,8 @@ def print_markdown_stack_size_report(report: FirmwareReport):
     print(f"* {totalNrDynamicCalls} dynamic calls in {nrFunctionsWithDynamicCalls} functions")
     print(f"* {nrFunctionsWithoutStackSize} functions without stacksize (often from linked libraries)")
     print(f"* {nrFunctionsWithMissingCalls} function calls which could not be found")
+    if nrMissingDynamicCallers:
+        print(f"* {nrMissingDynamicCallers} configured dynamic call callers not found in any .ci file")
     # TODO %d dynamic calls are already resolved.\n"
     print("\n**Note**: The number of dynamic calls might be higher then the number of dynamic branch instructions.")
     print("      Like in a workqueue a single dynamic branch can execute more then on work tasks.")
@@ -242,6 +253,13 @@ def print_markdown_stack_size_report(report: FirmwareReport):
     fnUnresolvedWarnBody = "\n* " + "\n* ".join(fnUnresolvedWarn)
     fnStackMissingWarning = md_collapsible("warning", "Dynamic calls", missingWarnSummary, fnUnresolvedWarnBody)
     logger.info(fnStackMissingWarning)
+
+    if stats.missing_dynamic_callers:
+        missingDynBody = "\n* " + "\n* ".join(sorted(stats.missing_dynamic_callers))
+        missingDynWarning = md_collapsible(
+            "warning", "Configured dynamic callers not found", missingWarnSummary, missingDynBody
+        )
+        logger.info(missingDynWarning)
 
     if report.has_overflows:
         sys.exit(1)

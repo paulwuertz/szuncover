@@ -1,9 +1,9 @@
 import fnmatch
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from szuncover.config import ThreadConfig
+from szuncover.config import DynamicCallResolutions, ThreadConfig
 from szuncover.gcc_vcg_parser import (
     GCC_INDIRECT_CALL_LABEL,
     FunctionCalleeEntry,
@@ -20,8 +20,9 @@ logger = logging.getLogger()
 @dataclass
 class MissingStats:
     unresolved_calls: dict[str, int]
-    missing_calls: list[tuple[str, str]]
-    missing_stack_sizes: set[str]
+    missing_calls: list[tuple[str, str]] = field(default_factory=list)
+    missing_stack_sizes: set[str] = field(default_factory=set)
+    missing_dynamic_callers: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -34,14 +35,22 @@ class ThreadStats:
     stack_use_percent: float = 0.0
 
 
+def normalize_fn_name(fn_name: str, fn_callee_map: dict[str, FunctionCalleeEntry]) -> str:
+    fn_name_and_path = fn_name.split(":", 1)
+    if fn_name not in fn_callee_map and len(fn_name_and_path) == 2:
+        fn_name = fn_name_and_path[1]
+    if "." in fn_name:  # removes .constprop.0, .isra, ...
+        fn_name = fn_name.split(".")[0]
+    return fn_name
+
+
 def find_files_with_extension(extension: str, top: str):
-    for path, dirlist, filelist in os.walk(top):
+    for path, _dirlist, filelist in os.walk(top):
         for name in fnmatch.filter(filelist, extension):
             yield os.path.join(path, name)
 
 
 def get_vcg_graphs_from_build_dir(build_dir: str) -> list[VCG_Graph]:
-    # print("parsing callgraph starting at %s" % build_dir)
     vcg_graphs = []
     call_files = find_files_with_extension("*.ci", build_dir)
 
@@ -89,23 +98,57 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
     return fn_callee_map
 
 
+def _append_configured_dynamic_callees(
+    caller_entry: FunctionCalleeEntry,
+    callees: list[str | None],
+    edge_label: str | None = None,
+) -> None:
+    existing_targets = {edge.targetname for edge in caller_entry.edges}
+    for callee in callees:
+        if callee is None or callee in existing_targets:
+            continue
+        caller_entry.edges.append(VCG_Edge(sourcename=caller_entry.title, targetname=callee, label=edge_label))
+        existing_targets.add(callee)
+
+
 def add_fn_calls_to_entries(
-    fn_callee_map: dict[str, FunctionCalleeEntry], edges: list[VCG_Edge]
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    edges: list[VCG_Edge],
+    dynamic_calls: list[DynamicCallResolutions] | None = None,
 ) -> dict[str, FunctionCalleeEntry]:
+    dynamic_caller_map: dict[str, list[str | None]] = {}
+    if dynamic_calls:
+        for dyn_entry in dynamic_calls:
+            if not dyn_entry.caller:
+                continue
+            caller_key = normalize_fn_name(dyn_entry.caller, fn_callee_map)
+            dynamic_caller_map.setdefault(caller_key, []).extend(dyn_entry.callees or [])
+
     err_unmatched_edges: set[str] = set()
+    resolved_dynamic_callers: set[str] = set()
+
     for e in edges:
-        fn_name = e.sourcename
-        fn_name_and_path = fn_name.split(":", 1)
-        if fn_name not in fn_callee_map and len(fn_name_and_path) == 2:
-            fn_name = fn_name_and_path[1]
-        if "." in fn_name:  # removes .constprop.0, .isra, ...
-            split_dots = fn_name.split(".")
-            fn_name = split_dots[0]
+        fn_name = normalize_fn_name(e.sourcename, fn_callee_map)
         if fn_name in fn_callee_map:
-            fn_callee_map[fn_name].edges += [e]
+            caller_entry = fn_callee_map[fn_name]
+            if fn_name in dynamic_caller_map:
+                if e.targetname != GCC_INDIRECT_CALL_LABEL:
+                    caller_entry.edges.append(e)
+                if fn_name not in resolved_dynamic_callers:
+                    # TODO remove if any indirect calls?
+                    _append_configured_dynamic_callees(caller_entry, dynamic_caller_map[fn_name], e.label)
+                    resolved_dynamic_callers.add(fn_name)
+            else:
+                caller_entry.edges.append(e)
         else:
             err_unmatched_edges.add(fn_name)
             logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")
+
+    for caller_name, callees in dynamic_caller_map.items():
+        if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
+            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees)
+            resolved_dynamic_callers.add(caller_name)
+
     return fn_callee_map
 
 
@@ -120,7 +163,7 @@ def get_missings_fn_stats(
     stats: MissingStats | None,
 ) -> MissingStats:
     # if a stats is given amends, else start with an empty one
-    stats = stats or MissingStats(unresolved_calls={}, missing_stack_sizes=set())
+    stats = stats or MissingStats(unresolved_calls={})
     if not isinstance(fn.node.label.stack_size, int):
         stats.missing_stack_sizes.add(fn.title)
     for call_edge in fn.edges:
@@ -132,21 +175,31 @@ def get_missings_fn_stats(
                 stats.unresolved_calls[fn.title] = 1
             continue
         # log missing calls
-        fn_target_name_and_path = call_edge.targetname.split(":", 1)
-        callee_name = call_edge.targetname
-        if callee_name not in fn_callee_map and len(fn_target_name_and_path) == 2:
-            callee_name = fn_target_name_and_path[1]
-        if "." in callee_name:  # removes .constprop.0, .isra, ...
-            split_dots = callee_name.split(".")
-            callee_name = split_dots[0]
+        callee_name = normalize_fn_name(call_edge.targetname, fn_callee_map)
         if callee_name not in fn_callee_map:
             stats.missing_calls += [(fn.title, callee_name)]
+    return stats
 
 
-def get_total_missings(fn_callee_map: dict[str, FunctionCalleeEntry]):
-    stats = MissingStats(unresolved_calls={}, missing_stack_sizes=set(), missing_calls=[])
+def get_total_missings(
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    dynamic_calls: list[DynamicCallResolutions] | None = None,
+) -> MissingStats:
+    stats = MissingStats(unresolved_calls={})
     for fn in fn_callee_map.values():
         get_missings_fn_stats(fn, fn_callee_map, stats)
+    if dynamic_calls:
+        for dyn_entry in dynamic_calls:
+            if not dyn_entry.caller:
+                # for a dynamic call confic across many boards i.e.
+                # it is intended only to warn if a caller is there
+                # like including dynamic calls for 3 different MCUs
+                # with different SDK/HALs with one config, warning
+                # only on missing calls for functions in this MCUs build
+                continue
+            caller_key = normalize_fn_name(dyn_entry.caller, fn_callee_map)
+            if caller_key not in fn_callee_map:
+                stats.missing_dynamic_callers.add(dyn_entry.caller)
     return stats
 
 
@@ -164,14 +217,8 @@ def deepest_call_tree(
     get_missings_fn_stats(f, fn_callee_map, stats)
     for call_edge in f.edges:
         if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:
-            continue  # TODO handle configured dynamic calls
-        fn_target_name_and_path = call_edge.targetname.split(":", 1)
-        callee_name = call_edge.targetname
-        if callee_name not in fn_callee_map and len(fn_target_name_and_path) == 2:
-            callee_name = fn_target_name_and_path[1]
-        if "." in callee_name:  # removes .constprop.0, .isra, ...
-            split_dots = callee_name.split(".")
-            callee_name = split_dots[0]
+            continue
+        callee_name = normalize_fn_name(call_edge.targetname, fn_callee_map)
         if callee_name not in fn_callee_map:
             continue
         callee_node = fn_callee_map[callee_name]

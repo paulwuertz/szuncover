@@ -88,7 +88,7 @@ def get_board_report(wildcard_path: str, config: SZuncoverConfig) -> MultiBoardR
         vcg_graphs = get_vcg_graphs_from_build_dir(build_dir)
         edges = get_all_edges_from_vcg_graphs(vcg_graphs)
         call_entries = map_vcg_nodes_to_call_entries(vcg_graphs)
-        fn_callee_map = add_fn_calls_to_entries(call_entries, edges)
+        fn_callee_map = add_fn_calls_to_entries(call_entries, edges, config.dynamic_calls)
         report = get_report(fn_callee_map, config)
         boards.append(
             BoardBuildReport(
@@ -136,13 +136,17 @@ def print_stack_size_report(wildcard_path: str, config: SZuncoverConfig) -> Mult
 
     logger.warning("WARNING: Given calltree info may limit this analysis: ")
     for board in multi_report.boards:
-        stats = get_total_missings(board.report.fn_callee_map)
+        stats = get_total_missings(board.report.fn_callee_map, config.dynamic_calls)
         logger.warning(
             f"* {board.board_name}: {len(board.report.fn_callee_map)} functions, {len(board.edges)} edges, "
             f"{len(stats.missing_stack_sizes)} missing stack sizes, "
             f"{len(stats.missing_calls)} missing call matches, "
             f"{len(stats.unresolved_calls)} unresolved dynamic calls"
         )
+        if stats.missing_dynamic_callers:
+            nr_unmatched = len(stats.missing_dynamic_callers)
+            logger.warning(f"\t* {nr_unmatched} configured dynamic calls not found in any .ci file: ")
+            logger.warning("\n\t*".join(sorted(stats.missing_dynamic_callers)))
 
     if multi_report.has_overflows:
         sys.exit(1)
@@ -204,7 +208,7 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
     logger.info("| Board | Functions | Calls | Dynamic calls (Functions) | Missing stacksizes | Unmatched calls |")
     logger.info("| ----------- | ----------- | ----------- | ----------- | ----------- | ----------- |")
     for board in multi_report.boards:
-        stats = get_total_missings(board.report.fn_callee_map)
+        stats = get_total_missings(board.report.fn_callee_map, config.dynamic_calls)
         nr_calls = sum(len(f.edges) for f in board.report.fn_callee_map.values())
         total_dyn_calls = sum(stats.unresolved_calls.values())
         logger.info(
@@ -214,7 +218,7 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
         )
 
     for board in multi_report.boards:
-        stats = get_total_missings(board.report.fn_callee_map)
+        stats = get_total_missings(board.report.fn_callee_map, config.dynamic_calls)
         if not (stats.missing_stack_sizes or stats.missing_calls or stats.unresolved_calls):
             continue
         detail_sections: list[str] = []

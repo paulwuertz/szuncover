@@ -118,7 +118,7 @@ class TestDiff(unittest.TestCase):
         self.assertIsNone(report.threads[1].stack_use_diff)
 
         with self.assertLogs(level="INFO") as logs:
-            diff.print_stack_size_report(curr_report, ref_report, config)
+            diff.print_stack_size_report(curr_report, ref_report, config, [], [])
         output = "\n".join(logs.output)
         self.assertIn("new", output)
         self.assertIn("removed", output)

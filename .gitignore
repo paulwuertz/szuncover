@@ -7,3 +7,4 @@ dist/
 htmlcov/index.html
 .coverage
 docs/_build/
+firmware-reports/
