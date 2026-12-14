@@ -1,0 +1,29 @@
+{
+  "threads": [
+    {
+      "thread_entry_name": "bg_thread_main",
+      "stack_size": 1024
+    },
+    {
+      "thread_entry_name": "work_queue_main",
+      "stack_size": 1024
+    },
+    {
+      "thread_entry_name": "gs_usb_tx_thread",
+      "stack_size": 1024
+    },
+    {
+      "thread_entry_name": "gs_usb_rx_thread",
+      "stack_size": 1024
+    },
+    {
+      "thread_entry_name": "log_process_thread_func",
+      "stack_size": 768
+    },
+    {
+      "thread_entry_name": "idle",
+      "stack_size": 320
+    }
+  ],
+  "dynamic_calls": []
+}

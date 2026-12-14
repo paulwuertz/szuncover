@@ -1,0 +1,21 @@
+{
+  "threads": [
+    {
+      "thread_entry_name": "bg_thread_main",
+      "stack_size": 8192
+    },
+    {
+      "thread_entry_name": "work_queue_main",
+      "stack_size": 4096
+    },
+    {
+      "thread_entry_name": "log_process_thread_func",
+      "stack_size": 2048
+    },
+    {
+      "thread_entry_name": "idle",
+      "stack_size": 512
+    }
+  ],
+  "dynamic_calls": []
+}
