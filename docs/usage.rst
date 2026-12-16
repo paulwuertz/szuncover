@@ -124,6 +124,13 @@ Command-Line Options
 ``--markdown_output``, ``--md``
    Print the report in GitLab-flavored Markdown instead of the terminal table format.
 
+``--json_output [FILE]``, ``--json [FILE]``
+   Export a simple single-build report as JSON conforming to ``szuncover/schema.json`` (writes to ``FILE``
+   when provided, otherwise prints JSON to stdout).
+
+``--json_tag <TAG>``
+   Top-level tag key in the exported JSON report (defaults to the ``--build_dir`` directory name).
+
 ``--debug``
    Enable verbose debug logging (such as unmatched VCG edges).
 

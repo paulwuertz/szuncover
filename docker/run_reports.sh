@@ -93,6 +93,11 @@ for fw_dir in "${FIRMWARES_ROOT}"/*; do
         run_szuncover_capture "${fw_out}/simple_report.txt" \
             --build_dir "${fw_dir}/${PRIMARY_BUILD}" \
             --config_file "${config_json}" > /dev/null
+        run_szuncover_capture "${fw_out}/simple_report.log" \
+            --build_dir "${fw_dir}/${PRIMARY_BUILD}" \
+            --config_file "${config_json}" \
+            --json "${fw_out}/simple_report.json" > /dev/null
+        rm -f "${fw_out}/simple_report.log"
         simple_status="$(run_szuncover_capture "${fw_out}/simple_report.md" \
             --build_dir "${fw_dir}/${PRIMARY_BUILD}" \
             --config_file "${config_json}" \

@@ -1,6 +1,8 @@
+import json
 import logging
 import sys
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from szuncover.calltree import (
     MissingStats,
@@ -11,7 +13,7 @@ from szuncover.calltree import (
     reset_node_visits,
 )
 from szuncover.config import SZuncoverConfig
-from szuncover.gcc_vcg_parser import FunctionCalleeEntry, VCG_Edge
+from szuncover.gcc_vcg_parser import GCC_INDIRECT_CALL_LABEL, FunctionCalleeEntry, VCG_Edge
 
 logger = logging.getLogger()
 
@@ -263,3 +265,123 @@ def print_markdown_stack_size_report(report: FirmwareReport):
 
     if report.has_overflows:
         sys.exit(1)
+
+
+def get_json_stack_size_report(
+    report: FirmwareReport,
+    tag: str = "default",
+    timestamp: str | None = None,
+) -> dict[str, dict[str, object]]:
+    real_fn_names = sorted(
+        name for name, entry in report.fn_callee_map.items() if entry.node.title != GCC_INDIRECT_CALL_LABEL
+    )
+    addr_by_name = {name: idx for idx, name in enumerate(real_fn_names)}
+
+    callees_by_name: dict[str, list[dict[str, object]]] = {name: [] for name in real_fn_names}
+    callers_by_name: dict[str, list[dict[str, object]]] = {name: [] for name in real_fn_names}
+    caller_files_by_name: dict[str, list[str]] = {name: [] for name in real_fn_names}
+
+    for caller_name in real_fn_names:
+        caller_entry = report.fn_callee_map[caller_name]
+        caller_addr = addr_by_name[caller_name]
+        caller_file = caller_entry.node.label.file_name if caller_entry.node.label else None
+
+        for edge in caller_entry.edges:
+            if edge.targetname == GCC_INDIRECT_CALL_LABEL:
+                callees_by_name[caller_name].append({"from": caller_addr, "dynamic": True})
+                continue
+
+            target_name = normalize_fn_name(edge.targetname, report.fn_callee_map)
+            is_dynamic = bool(edge.dynamic)
+            if target_name in addr_by_name:
+                callee_addr = addr_by_name[target_name]
+                call_obj: dict[str, object] = {
+                    "from": caller_addr,
+                    "to": callee_addr,
+                    "dynamic": is_dynamic,
+                }
+                callees_by_name[caller_name].append(call_obj)
+                callers_by_name[target_name].append(dict(call_obj))
+                if caller_file:
+                    caller_files_by_name[target_name].append(caller_file)
+            else:
+                callees_by_name[caller_name].append({"from": caller_addr, "dynamic": is_dynamic})
+
+    functions: list[dict[str, object]] = []
+    for fn_name in real_fn_names:
+        entry = report.fn_callee_map[fn_name]
+        label = entry.node.label
+        fn_symbol: dict[str, object] = {
+            "name": entry.title,
+            "address": addr_by_name[fn_name],
+            "size": 0,
+        }
+        if label and label.file_name:
+            fn_symbol["file"] = label.file_name
+        if label and isinstance(label.line, int):
+            fn_symbol["line"] = label.line
+        fn_symbol["callers"] = callers_by_name[fn_name]
+        fn_symbol["callees"] = callees_by_name[fn_name]
+        if label and label.file_name:
+            fn_symbol["called_from_other_file"] = any(
+                c_file != label.file_name for c_file in caller_files_by_name[fn_name]
+            )
+        fn_symbol["performs_indirect_call"] = bool(
+            entry.performs_indirect_call
+            or any(e.targetname == GCC_INDIRECT_CALL_LABEL or e.dynamic for e in entry.edges)
+        )
+        if label and isinstance(label.stack_size, int):
+            fn_symbol["stack_size"] = label.stack_size
+        if label and label.stack_qualifier:
+            fn_symbol["stack_qualifiers"] = label.stack_qualifier
+        functions.append(fn_symbol)
+
+    stack_report: dict[str, dict[str, object]] = {}
+    for thread in report.threads:
+        if not thread.root:
+            continue
+        call_stack: list[dict[str, object]] = []
+        for frame_entry in thread.max_stack_call_path or []:
+            frame_label = frame_entry.node.label
+            frame_stack_size: int | str = (
+                frame_label.stack_size if frame_label and isinstance(frame_label.stack_size, int) else "unknown"
+            )
+            call_stack.append({
+                "function": frame_entry.node.title,
+                "name": frame_entry.title,
+                "stack_size": frame_stack_size,
+            })
+        stack_report[thread.config.thread_entry_name] = {
+            "max_static_stack_size": thread.root.worst_stack_use,
+            "max_stack_size": thread.config.stack_size,
+            "call_stack": call_stack,
+        }
+
+    report_timestamp = timestamp or datetime.now(UTC).isoformat()
+    return {
+        tag: {
+            "timestamp": report_timestamp,
+            "stack_report": stack_report,
+            "functions": functions,
+        }
+    }
+
+
+def print_json_stack_size_report(
+    report: FirmwareReport,
+    output_path: str | None = None,
+    tag: str = "default",
+    timestamp: str | None = None,
+) -> str:
+    payload = get_json_stack_size_report(report, tag=tag, timestamp=timestamp)
+    json_str = json.dumps(payload, indent=4)
+    if output_path:
+        with open(output_path, "w", encoding="utf-8") as json_file:
+            json_file.write(json_str + "\n")
+    else:
+        print(json_str)
+
+    if report.has_overflows:
+        sys.exit(1)
+
+    return json_str

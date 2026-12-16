@@ -103,11 +103,14 @@ def _append_configured_dynamic_callees(
     callees: list[str | None],
     edge_label: str | None = None,
 ) -> None:
+    caller_entry.performs_indirect_call = True
     existing_targets = {edge.targetname for edge in caller_entry.edges}
     for callee in callees:
         if callee is None or callee in existing_targets:
             continue
-        caller_entry.edges.append(VCG_Edge(sourcename=caller_entry.title, targetname=callee, label=edge_label))
+        caller_entry.edges.append(
+            VCG_Edge(sourcename=caller_entry.title, targetname=callee, label=edge_label, dynamic=True)
+        )
         existing_targets.add(callee)
 
 
@@ -131,6 +134,8 @@ def add_fn_calls_to_entries(
         fn_name = normalize_fn_name(e.sourcename, fn_callee_map)
         if fn_name in fn_callee_map:
             caller_entry = fn_callee_map[fn_name]
+            if e.targetname == GCC_INDIRECT_CALL_LABEL:
+                caller_entry.performs_indirect_call = True
             if fn_name in dynamic_caller_map:
                 if e.targetname != GCC_INDIRECT_CALL_LABEL:
                     caller_entry.edges.append(e)

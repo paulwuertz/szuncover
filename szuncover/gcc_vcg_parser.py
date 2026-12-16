@@ -26,6 +26,7 @@ class VCG_Edge:
     sourcename: str
     targetname: str
     label: str | None = None
+    dynamic: bool = False
 
 
 @dataclass
@@ -44,6 +45,7 @@ class FunctionCalleeEntry:
     visited: bool
     node_declaration: str | None = None
     node_definition: str | None = None
+    performs_indirect_call: bool = False
 
 
 class VCG_Parser:

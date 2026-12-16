@@ -3,6 +3,7 @@
 import argparse
 import importlib.metadata
 import logging
+import os
 import sys
 
 from szuncover import boardreport, diff
@@ -13,7 +14,12 @@ from szuncover.calltree import (
     map_vcg_nodes_to_call_entries,
 )
 from szuncover.config import load_config
-from szuncover.report import get_report, print_markdown_stack_size_report, print_stack_size_report
+from szuncover.report import (
+    get_report,
+    print_json_stack_size_report,
+    print_markdown_stack_size_report,
+    print_stack_size_report,
+)
 
 logger = logging.getLogger()
 version = importlib.metadata.version("szuncover")
@@ -69,6 +75,18 @@ def parse_args():
         action="store_true",
         help="Print info in gitlab flavor markdown",
     )
+    argparser.add_argument(
+        "--json_output",
+        "--json",
+        nargs="?",
+        const="-",
+        metavar="FILE",
+        help="Export simple report as JSON matching schema.json (writes to FILE if given, else stdout)",
+    )
+    argparser.add_argument(
+        "--json_tag",
+        help="Top-level tag key in exported JSON report (defaults to build_dir folder name)",
+    )
     argparser.add_argument("--version", action="version", version="%(prog)s " + version)
 
     return argparser.parse_args()
@@ -102,6 +120,10 @@ def main():
         if args.diff:
             logger.error("--diff cannot be combined with --boardreport")
             sys.exit(1)
+        if args.json_output:
+            # TODO export all board build into a JSON under it's build dir
+            logger.error("--json_output is only supported for a simple single-build report")
+            sys.exit(1)
         if args.markdown_output:
             boardreport.print_markdown_stack_size_report(args.boardreport, conf)
         else:
@@ -110,13 +132,21 @@ def main():
 
     report, edges = get_report_and_fnmap_from_build_dir(args.build_dir, conf)
     if args.diff:
+        if args.json_output:
+            # TODO export both board build into a JSON under it's build dir
+            logger.error("--json_output is only supported for a simple single-build report")
+            sys.exit(1)
         ref_report, ref_edges = get_report_and_fnmap_from_build_dir(args.diff, conf)
         if args.markdown_output:
             diff.print_markdown_stack_size_report(report, ref_report, conf)
         else:
             diff.print_stack_size_report(report, ref_report, conf, edges, ref_edges)
     else:
-        if args.markdown_output:
+        if args.json_output:
+            tag = args.json_tag or os.path.basename(os.path.normpath(args.build_dir)) or "default"
+            output_path = None if args.json_output == "-" else args.json_output
+            print_json_stack_size_report(report, output_path=output_path, tag=tag)
+        elif args.markdown_output:
             print_markdown_stack_size_report(report)
         else:
             print_stack_size_report(report, edges)
