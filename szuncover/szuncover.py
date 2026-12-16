@@ -81,11 +81,11 @@ def parse_args():
         nargs="?",
         const="-",
         metavar="FILE",
-        help="Export simple report as JSON matching schema.json (writes to FILE if given, else stdout)",
+        help="Export report as JSON matching schema.json with one tagged entry per build (writes to FILE if given, else stdout)",
     )
     argparser.add_argument(
         "--json_tag",
-        help="Top-level tag key in exported JSON report (defaults to build_dir folder name)",
+        help="Tag key (or prefix for --boardreport) in exported JSON report (defaults to build folder name / board name)",
     )
     argparser.add_argument("--version", action="version", version="%(prog)s " + version)
 
@@ -121,10 +121,14 @@ def main():
             logger.error("--diff cannot be combined with --boardreport")
             sys.exit(1)
         if args.json_output:
-            # TODO export all board build into a JSON under it's build dir
-            logger.error("--json_output is only supported for a simple single-build report")
-            sys.exit(1)
-        if args.markdown_output:
+            output_path = None if args.json_output == "-" else args.json_output
+            boardreport.print_json_stack_size_report(
+                args.boardreport,
+                conf,
+                output_path=output_path,
+                tag_prefix=args.json_tag,
+            )
+        elif args.markdown_output:
             boardreport.print_markdown_stack_size_report(args.boardreport, conf)
         else:
             boardreport.print_stack_size_report(args.boardreport, conf)
@@ -132,12 +136,19 @@ def main():
 
     report, edges = get_report_and_fnmap_from_build_dir(args.build_dir, conf)
     if args.diff:
-        if args.json_output:
-            # TODO export both board build into a JSON under it's build dir
-            logger.error("--json_output is only supported for a simple single-build report")
-            sys.exit(1)
         ref_report, ref_edges = get_report_and_fnmap_from_build_dir(args.diff, conf)
-        if args.markdown_output:
+        if args.json_output:
+            tag = args.json_tag or os.path.basename(os.path.normpath(args.build_dir)) or "current"
+            ref_tag = os.path.basename(os.path.normpath(args.diff)) or "ref"
+            output_path = None if args.json_output == "-" else args.json_output
+            diff.print_json_stack_size_report(
+                report,
+                ref_report,
+                output_path=output_path,
+                tag=tag,
+                ref_tag=ref_tag,
+            )
+        elif args.markdown_output:
             diff.print_markdown_stack_size_report(report, ref_report, conf)
         else:
             diff.print_stack_size_report(report, ref_report, conf, edges, ref_edges)

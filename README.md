@@ -145,8 +145,8 @@ szuncover --build_dir ./build-pr --ref ./build-main --config_file config.json --
 | `--config_file <FILE>` | **(Required)** JSON configuration file defining thread budgets and dynamic calls. |
 | `--diff <DIR>`, `--ref <DIR>` | Reference build directory to compare against `--build_dir`. |
 | `--markdown_output`, `--md` | Emit GitLab-flavored Markdown instead of terminal tables. |
-| `--json_output [FILE]`, `--json [FILE]` | Export simple report as JSON matching `schema.json` (to `FILE` or stdout). |
-| `--json_tag <TAG>` | Top-level tag key in exported JSON report (defaults to `build_dir` name). |
+| `--json_output [FILE]`, `--json [FILE]` | Export simple, diff, or board report as JSON matching `schema.json` (one tagged entry per build; writes to `FILE` or stdout). |
+| `--json_tag <TAG>` | Top-level tag key (or prefix for `--boardreport`) in exported JSON report. |
 | `--debug` | Enable verbose debug output (such as unmatched call edges). |
 | `--version` | Show installed `szuncover` version and exit. |
 

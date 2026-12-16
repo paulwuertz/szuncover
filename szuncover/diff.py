@@ -1,6 +1,7 @@
 import logging
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from szuncover.calltree import (
     NO_WORST_STACK_SIZE_YET,
@@ -12,10 +13,12 @@ from szuncover.config import SZuncoverConfig, ThreadConfig
 from szuncover.gcc_vcg_parser import GCC_INDIRECT_CALL_LABEL, VCG_Edge
 from szuncover.report import (
     FirmwareReport,
+    build_json_tag_entry,
     format_calltree_markdown,
     format_framed_table,
     format_progressbar,
     md_collapsible,
+    write_or_print_json_report,
 )
 
 logger = logging.getLogger()
@@ -409,3 +412,41 @@ def print_markdown_stack_size_report(
         sys.exit(1)
 
     return diff_report
+
+
+def get_json_stack_size_report(
+    report: FirmwareReport,
+    ref_report: FirmwareReport,
+    tag: str = "current",
+    ref_tag: str = "ref",
+    timestamp: str | None = None,
+) -> dict[str, dict[str, object]]:
+    report_timestamp = timestamp or datetime.now(UTC).isoformat()
+    effective_ref_tag = f"{ref_tag}_ref" if ref_tag == tag else ref_tag
+    return {
+        effective_ref_tag: build_json_tag_entry(ref_report, timestamp=report_timestamp),
+        tag: build_json_tag_entry(report, timestamp=report_timestamp),
+    }
+
+
+def print_json_stack_size_report(
+    report: FirmwareReport,
+    ref_report: FirmwareReport,
+    output_path: str | None = None,
+    tag: str = "current",
+    ref_tag: str = "ref",
+    timestamp: str | None = None,
+) -> str:
+    payload = get_json_stack_size_report(
+        report,
+        ref_report,
+        tag=tag,
+        ref_tag=ref_tag,
+        timestamp=timestamp,
+    )
+    json_str = write_or_print_json_report(payload, output_path=output_path)
+
+    if report.has_overflows:
+        sys.exit(1)
+
+    return json_str

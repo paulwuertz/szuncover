@@ -109,6 +109,11 @@ for fw_dir in "${FIRMWARES_ROOT}"/*; do
         run_szuncover_capture "${fw_out}/board_report.txt" \
             --boardreport "${fw_dir}/${BOARD_GLOB}" \
             --config_file "${config_json}" > /dev/null
+        run_szuncover_capture "${fw_out}/board_report.log" \
+            --boardreport "${fw_dir}/${BOARD_GLOB}" \
+            --config_file "${config_json}" \
+            --json "${fw_out}/board_report.json" > /dev/null
+        rm -f "${fw_out}/board_report.log"
         board_status="$(run_szuncover_capture "${fw_out}/board_report.md" \
             --boardreport "${fw_dir}/${BOARD_GLOB}" \
             --config_file "${config_json}" \
@@ -121,6 +126,12 @@ for fw_dir in "${FIRMWARES_ROOT}"/*; do
             --build_dir "${fw_dir}/${DIFF_BUILD}" \
             --ref "${fw_dir}/${DIFF_REF}" \
             --config_file "${config_json}" > /dev/null
+        run_szuncover_capture "${fw_out}/diff_report.log" \
+            --build_dir "${fw_dir}/${DIFF_BUILD}" \
+            --ref "${fw_dir}/${DIFF_REF}" \
+            --config_file "${config_json}" \
+            --json "${fw_out}/diff_report.json" > /dev/null
+        rm -f "${fw_out}/diff_report.log"
         diff_status="$(run_szuncover_capture "${fw_out}/diff_report.md" \
             --build_dir "${fw_dir}/${DIFF_BUILD}" \
             --ref "${fw_dir}/${DIFF_REF}" \

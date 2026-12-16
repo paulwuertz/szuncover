@@ -267,11 +267,10 @@ def print_markdown_stack_size_report(report: FirmwareReport):
         sys.exit(1)
 
 
-def get_json_stack_size_report(
+def build_json_tag_entry(
     report: FirmwareReport,
-    tag: str = "default",
     timestamp: str | None = None,
-) -> dict[str, dict[str, object]]:
+) -> dict[str, object]:
     real_fn_names = sorted(
         name for name, entry in report.fn_callee_map.items() if entry.node.title != GCC_INDIRECT_CALL_LABEL
     )
@@ -359,12 +358,31 @@ def get_json_stack_size_report(
 
     report_timestamp = timestamp or datetime.now(UTC).isoformat()
     return {
-        tag: {
-            "timestamp": report_timestamp,
-            "stack_report": stack_report,
-            "functions": functions,
-        }
+        "timestamp": report_timestamp,
+        "stack_report": stack_report,
+        "functions": functions,
     }
+
+
+def write_or_print_json_report(
+    payload: dict[str, dict[str, object]],
+    output_path: str | None = None,
+) -> str:
+    json_str = json.dumps(payload, indent=4)
+    if output_path:
+        with open(output_path, "w", encoding="utf-8") as json_file:
+            json_file.write(json_str + "\n")
+    else:
+        print(json_str)
+    return json_str
+
+
+def get_json_stack_size_report(
+    report: FirmwareReport,
+    tag: str = "default",
+    timestamp: str | None = None,
+) -> dict[str, dict[str, object]]:
+    return {tag: build_json_tag_entry(report, timestamp=timestamp)}
 
 
 def print_json_stack_size_report(
@@ -374,12 +392,7 @@ def print_json_stack_size_report(
     timestamp: str | None = None,
 ) -> str:
     payload = get_json_stack_size_report(report, tag=tag, timestamp=timestamp)
-    json_str = json.dumps(payload, indent=4)
-    if output_path:
-        with open(output_path, "w", encoding="utf-8") as json_file:
-            json_file.write(json_str + "\n")
-    else:
-        print(json_str)
+    json_str = write_or_print_json_report(payload, output_path=output_path)
 
     if report.has_overflows:
         sys.exit(1)

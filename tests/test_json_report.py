@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from szuncover import szuncover
+from szuncover import boardreport, diff, szuncover
 from szuncover.calltree import (
     add_fn_calls_to_entries,
     get_all_edges_from_vcg_graphs,
@@ -247,3 +247,82 @@ class TestJsonReport(unittest.TestCase):
             self.assertEqual(cm.exception.code, 1)
             with open(overflow_json_path, encoding="utf-8") as f:
                 self.assertIn("my_board_build", json.load(f))
+
+    def test_diff_and_board_json_reports_with_pydantic_and_cli(self):
+        second_graph = JSON_TEST_GRAPH.replace("48 bytes", "96 bytes")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            board_a_dir = os.path.join(tmpdir, "twister-out", "board_alpha")
+            board_b_dir = os.path.join(tmpdir, "twister-out", "board_beta")
+            os.makedirs(board_a_dir)
+            os.makedirs(board_b_dir)
+            with open(os.path.join(board_a_dir, "app.ci"), "w", encoding="utf-8") as f:
+                f.write(JSON_TEST_GRAPH)
+            with open(os.path.join(board_b_dir, "app.ci"), "w", encoding="utf-8") as f:
+                f.write(second_graph)
+
+            config_path = os.path.join(tmpdir, "config.json")
+            with open(config_path, "w", encoding="utf-8") as f:
+                f.write(
+                    json.dumps({
+                        "threads": [{"thread_entry_name": "thread_main", "stack_size": 256}],
+                        "dynamic_calls": [{"caller": "worker", "callees": ["cb_target"]}],
+                    })
+                )
+
+            # 1. Diff JSON report via CLI (distinct folder tags: board_alpha vs board_beta)
+            diff_json_path = os.path.join(tmpdir, "diff_report.json")
+            with patch(
+                "sys.argv",
+                [
+                    "szuncover",
+                    "--build_dir",
+                    board_b_dir,
+                    "--ref",
+                    board_a_dir,
+                    "--config_file",
+                    config_path,
+                    "--json",
+                    diff_json_path,
+                ],
+            ):
+                szuncover.main()
+
+            with open(diff_json_path, encoding="utf-8") as f:
+                diff_raw = f.read()
+            diff_data = json.loads(diff_raw)
+            self.assertEqual(set(diff_data.keys()), {"board_alpha", "board_beta"})
+            self.assertEqual(
+                diff_data["board_alpha"]["stack_report"]["thread_main"]["max_static_stack_size"],
+                32 + 48 + 64,
+            )
+            self.assertEqual(
+                diff_data["board_beta"]["stack_report"]["thread_main"]["max_static_stack_size"],
+                32 + 96 + 64,
+            )
+
+            # Same tag collision in diff is automatically disambiguated with _ref
+            collided = diff.get_json_stack_size_report(self.report, self.report, tag="build", ref_tag="build")
+            self.assertEqual(set(collided.keys()), {"build", "build_ref"})
+
+            # 2. Board JSON report via CLI (each board under its own board_name tag, plus optional --json_tag prefix)
+            pattern = os.path.join(tmpdir, "twister-out", "*")
+            board_stdout = io.StringIO()
+            with (
+                patch(
+                    "sys.argv",
+                    ["szuncover", "--boardreport", pattern, "--config_file", config_path, "--json"],
+                ),
+                redirect_stdout(board_stdout),
+            ):
+                szuncover.main()
+            board_raw = board_stdout.getvalue()
+            board_data = json.loads(board_raw)
+            self.assertEqual(set(board_data.keys()), {"board_alpha", "board_beta"})
+
+            prefixed = boardreport.get_json_stack_size_report(pattern, self.config, tag_prefix="nightly")
+            self.assertEqual(set(prefixed.keys()), {"nightly_board_alpha", "nightly_board_beta"})
+
+            if HAS_PYDANTIC:
+                adapter = TypeAdapter(dict[str, TagEntryModel])
+                adapter.validate_json(diff_raw)
+                adapter.validate_json(board_raw)

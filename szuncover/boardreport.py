@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import PurePath
 
 from szuncover.calltree import (
@@ -16,11 +17,13 @@ from szuncover.config import SZuncoverConfig
 from szuncover.gcc_vcg_parser import VCG_Edge
 from szuncover.report import (
     FirmwareReport,
+    build_json_tag_entry,
     format_calltree_markdown,
     format_framed_table,
     format_progressbar,
     get_report,
     md_collapsible,
+    write_or_print_json_report,
 )
 
 logger = logging.getLogger()
@@ -246,3 +249,43 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
         sys.exit(1)
 
     return multi_report
+
+
+def build_json_board_report(
+    multi_report: MultiBoardReport,
+    tag_prefix: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, dict[str, object]]:
+    report_timestamp = timestamp or datetime.now(UTC).isoformat()
+    payload: dict[str, dict[str, object]] = {}
+    for board in multi_report.boards:
+        board_tag = f"{tag_prefix}_{board.board_name}" if tag_prefix else board.board_name
+        payload[board_tag] = build_json_tag_entry(board.report, timestamp=report_timestamp)
+    return payload
+
+
+def get_json_stack_size_report(
+    wildcard_path: str,
+    config: SZuncoverConfig,
+    tag_prefix: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, dict[str, object]]:
+    multi_report = get_board_report(wildcard_path, config)
+    return build_json_board_report(multi_report, tag_prefix=tag_prefix, timestamp=timestamp)
+
+
+def print_json_stack_size_report(
+    wildcard_path: str,
+    config: SZuncoverConfig,
+    output_path: str | None = None,
+    tag_prefix: str | None = None,
+    timestamp: str | None = None,
+) -> str:
+    multi_report = _load_board_report_or_exit(wildcard_path, config)
+    payload = build_json_board_report(multi_report, tag_prefix=tag_prefix, timestamp=timestamp)
+    json_str = write_or_print_json_report(payload, output_path=output_path)
+
+    if multi_report.has_overflows:
+        sys.exit(1)
+
+    return json_str
