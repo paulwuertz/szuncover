@@ -55,7 +55,7 @@ def get_vcg_graphs_from_build_dir(build_dir: str) -> list[VCG_Graph]:
     call_files = find_files_with_extension("*.ci", build_dir)
 
     for ci_file in call_files:
-        with open(ci_file) as file:
+        with open(ci_file, encoding="utf-8") as file:
             ci_file_content = file.read()
             vcg_graph = VCG_Parser.parse_vcg_graph(ci_file_content)
             vcg_graphs += [vcg_graph]

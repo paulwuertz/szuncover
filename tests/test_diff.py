@@ -212,13 +212,13 @@ class TestDiff(unittest.TestCase):
             os.makedirs(ref_dir)
             os.makedirs(curr_dir)
 
-            with open(os.path.join(ref_dir, "app.ci"), "w") as f:
+            with open(os.path.join(ref_dir, "app.ci"), "w", encoding="utf-8") as f:
                 f.write(REF_GRAPH)
-            with open(os.path.join(curr_dir, "app.ci"), "w") as f:
+            with open(os.path.join(curr_dir, "app.ci"), "w", encoding="utf-8") as f:
                 f.write(CURR_GRAPH)
 
             config_path = os.path.join(tmpdir, "config.json")
-            with open(config_path, "w") as f:
+            with open(config_path, "w", encoding="utf-8") as f:
                 f.write('{"threads": [{"thread_entry_name": "thread_a", "stack_size": 256}]}')
 
             with (

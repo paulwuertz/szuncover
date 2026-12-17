@@ -52,7 +52,7 @@ class SZuncoverConfig:
 
 def load_config(conf_path: str) -> SZuncoverConfig | None:
     try:
-        with open(conf_path) as file:
+        with open(conf_path, encoding="utf-8") as file:
             config_content = file.read()
             return load_config_from_str(config_content)
     except BaseException:

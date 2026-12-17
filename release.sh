@@ -28,15 +28,15 @@ if [[ -z "${PYPI_TOKEN:-}" ]]; then
     exit 1
 fi
 
-# check if tag already exists
-if git rev-parse -q --verify "refs/tags/${SZUNCOVER_VERSION}"; then
-    echo "Tag ${SZUNCOVER_VERSION} already exists"
-    exit 1
-fi
+# # check if tag already exists
+# if git rev-parse -q --verify "refs/tags/${SZUNCOVER_VERSION}"; then
+#     echo "Tag ${SZUNCOVER_VERSION} already exists"
+#     exit 1
+# fi
 
 uv version ${SZUNCOVER_VERSION}
-git add . && git commit -m "Bump version to ${SZUNCOVER_VERSION}"
-git tag -a {-m=,}${SZUNCOVER_VERSION}
+# git add . && git commit -m "Bump version to ${SZUNCOVER_VERSION}"
+# git tag -a {-m=,}${SZUNCOVER_VERSION}
 rm -rf dist
 uv build
 

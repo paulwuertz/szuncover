@@ -18,7 +18,7 @@ Given a config file a list of threads and associtated stack sizes a report will 
 For dynamic function-calls not know at compile-time a list of dynamic-calls can complete this missing parts of the runtime callgraph to get better results in the estimation.
 """
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 setuptools.setup(
     author="Paul Würtz",

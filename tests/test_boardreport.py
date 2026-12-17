@@ -37,11 +37,11 @@ class TestBoardReport(unittest.TestCase):
         os.makedirs(alpha_dir)
         os.makedirs(beta_dir)
 
-        with open(os.path.join(self.tmpdir, "twister-out", "twister.log"), "w") as f:
+        with open(os.path.join(self.tmpdir, "twister-out", "twister.log"), "w", encoding="utf-8") as f:
             f.write("log")
-        with open(os.path.join(alpha_dir, "app.ci"), "w") as f:
+        with open(os.path.join(alpha_dir, "app.ci"), "w", encoding="utf-8") as f:
             f.write(BOARD_ALPHA_GRAPH)
-        with open(os.path.join(beta_dir, "app.ci"), "w") as f:
+        with open(os.path.join(beta_dir, "app.ci"), "w", encoding="utf-8") as f:
             f.write(BOARD_BETA_GRAPH)
 
         self.pattern = os.path.join(self.tmpdir, "twister-out", "*")
@@ -130,7 +130,7 @@ class TestBoardReport(unittest.TestCase):
 
     def test_cli_boardreport_end_to_end(self):
         config_path = os.path.join(self.tmpdir, "config.json")
-        with open(config_path, "w") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             f.write('{"threads": [{"thread_entry_name": "thread_a", "stack_size": 256}]}')
 
         with (

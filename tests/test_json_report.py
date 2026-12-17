@@ -17,7 +17,7 @@ from szuncover.gcc_vcg_parser import VCG_Parser
 from szuncover.report import get_json_stack_size_report, get_report, print_json_stack_size_report
 
 try:
-    from pydantic import MISSING, BaseModel, Field, TypeAdapter
+    from pydantic import MISSING, BaseModel, Field, RootModel, TypeAdapter
 
     HAS_PYDANTIC = True
 except ImportError:  # pragma: no cover
@@ -26,30 +26,34 @@ except ImportError:  # pragma: no cover
 
 if HAS_PYDANTIC:
 
-    class CallFrameModel(BaseModel):
+    class CallFrame(BaseModel):
         function: str
         name: str
         stack_size: int | str
 
-    class FunctionCallModel(BaseModel):
-        from_addr: int = Field(serialization_alias="from", alias="from", validation_alias="from")
-        to: int | MISSING = MISSING
+    class FunctionRef(BaseModel):
+        name: str
+        file: str | MISSING = MISSING
+
+    class FunctionCall(BaseModel):
+        from_fn: int | FunctionRef = Field(serialization_alias="from", alias="from", validation_alias="from")
+        to: int | FunctionRef | MISSING = MISSING
         dynamic: bool
 
-    class FunctionStackReportModel(BaseModel):
+    class FunctionStackReport(BaseModel):
         max_static_stack_size: int
-        call_stack: list[CallFrameModel]
+        call_stack: list[CallFrame]
         max_stack_size: int | MISSING = MISSING
 
-    class FunctionSymbolModel(BaseModel):
+    class FunctionSymbol(BaseModel):
         name: str
         file: str | MISSING = MISSING
         line: int | MISSING = MISSING
-        address: int
+        address: int | MISSING = MISSING
         section_index: int | MISSING = MISSING
-        size: int
-        callers: list[FunctionCallModel] | MISSING = MISSING
-        callees: list[FunctionCallModel] | MISSING = MISSING
+        size: int | MISSING = MISSING
+        callers: list[FunctionCall] | MISSING = MISSING
+        callees: list[FunctionCall] | MISSING = MISSING
         called_from_other_file: bool | MISSING = MISSING
         calls_float_function: bool | MISSING = MISSING
         performs_indirect_call: bool | MISSING = MISSING
@@ -58,10 +62,13 @@ if HAS_PYDANTIC:
         disasm: list[str] | MISSING = MISSING
         asm: str | MISSING = MISSING
 
-    class TagEntryModel(BaseModel):
+    class TagEntry(BaseModel):
         timestamp: str
-        stack_report: dict[str, FunctionStackReportModel] | MISSING = MISSING
-        functions: list[FunctionSymbolModel] | MISSING = MISSING
+        stack_report: dict[str, FunctionStackReport] | MISSING = MISSING
+        functions: list[FunctionSymbol] | MISSING = MISSING
+
+    class Report(RootModel[dict[str, TagEntry]]):
+        """Top-level report: keys are report tags, values are tagged run entries."""
 
 
 JSON_TEST_GRAPH = """graph: { title: "callgraph"
@@ -70,13 +77,16 @@ node: { title: "worker" label: "worker\\n/app/worker.c:20:1\\n48 bytes (static)\
 node: { title: "cb_target" label: "cb_target\\n/app/cb.c:30:1\\n64 bytes (dynamic,bounded)\\n0 dynamic objects" shape: box }
 node: { title: "unres_fn" label: "unres_fn\\n/app/main.c:40:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
 node: { title: "ext_lib" label: "ext_lib" }
+node: { title: "/app/decl.c:title_only_fn" label: "title_only_fn" }
 node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
 edge: { sourcename: "thread_main" targetname: "worker" label: "/app/main.c:12:5" }
 edge: { sourcename: "thread_main" targetname: "unres_fn" label: "/app/main.c:13:5" }
 edge: { sourcename: "worker" targetname: "__indirect_call" label: "/app/worker.c:22:5" }
 edge: { sourcename: "unres_fn" targetname: "__indirect_call" label: "/app/main.c:42:5" }
 edge: { sourcename: "unres_fn" targetname: "ext_lib" label: "/app/main.c:43:5" }
-edge: { sourcename: "unres_fn" targetname: "missing_ext" label: "/app/main.c:44:5" }
+edge: { sourcename: "unres_fn" targetname: "/app/decl.c:title_only_fn" label: "/app/main.c:44:5" }
+edge: { sourcename: "unres_fn" targetname: "missing_ext" label: "/app/main.c:45:5" }
+edge: { sourcename: "unres_fn" targetname: "/lib/other.c:missing_static.isra.0" label: "/app/main.c:46:5" }
 }
 """
 
@@ -119,8 +129,13 @@ class TestJsonReport(unittest.TestCase):
         fns_by_name = {f["name"]: f for f in entry["functions"]}
         self.assertEqual(
             set(fns_by_name.keys()),
-            {"cb_target", "ext_lib", "thread_main", "unres_fn", "worker"},
+            {"cb_target", "ext_lib", "thread_main", "title_only_fn", "unres_fn", "worker"},
         )
+
+        # Synthetic index addresses and 0 sizes are omitted when unknown
+        for fn_obj in fns_by_name.values():
+            self.assertNotIn("address", fn_obj)
+            self.assertNotIn("size", fn_obj)
 
         # worker: resolved dynamic call to cb_target, called from thread_main (other file)
         worker = fns_by_name["worker"]
@@ -132,23 +147,36 @@ class TestJsonReport(unittest.TestCase):
         self.assertEqual(worker["stack_qualifiers"], "static")
         self.assertTrue(worker["called_from_other_file"])
         self.assertTrue(worker["performs_indirect_call"])
-        self.assertEqual(
-            worker["callees"],
-            [{"from": worker["address"], "to": cb_target["address"], "dynamic": True}],
-        )
-        self.assertEqual(
-            cb_target["callers"],
-            [{"from": worker["address"], "to": cb_target["address"], "dynamic": True}],
-        )
+        expected_dyn_call = {
+            "from": {"name": "worker", "file": "/app/worker.c"},
+            "to": {"name": "cb_target", "file": "/app/cb.c"},
+            "dynamic": True,
+        }
+        self.assertEqual(worker["callees"], [expected_dyn_call])
+        self.assertEqual(cb_target["callers"], [expected_dyn_call])
         self.assertEqual(cb_target["stack_qualifiers"], "dynamic,bounded")
 
-        # unres_fn: called from thread_main (same file /app/main.c), has unresolved indirect call & missing external call
+        # unres_fn: called from thread_main (same file /app/main.c), has unresolved indirect call & unmatched calls
         unres = fns_by_name["unres_fn"]
+        unres_ref = {"name": "unres_fn", "file": "/app/main.c"}
         self.assertFalse(unres["called_from_other_file"])
         self.assertTrue(unres["performs_indirect_call"])
-        # Unresolved indirect call omits "to" and sets dynamic=True; missing_ext omits "to" and sets dynamic=False
-        self.assertIn({"from": unres["address"], "dynamic": True}, unres["callees"])
-        self.assertIn({"from": unres["address"], "dynamic": False}, unres["callees"])
+        self.assertIn({"from": unres_ref, "dynamic": True}, unres["callees"])
+        self.assertIn({"from": unres_ref, "to": {"name": "ext_lib"}, "dynamic": False}, unres["callees"])
+        self.assertIn(
+            {"from": unres_ref, "to": {"name": "title_only_fn", "file": "/app/decl.c"}, "dynamic": False},
+            unres["callees"],
+        )
+        self.assertIn({"from": unres_ref, "to": {"name": "missing_ext"}, "dynamic": False}, unres["callees"])
+        self.assertIn(
+            {"from": unres_ref, "to": {"name": "missing_static", "file": "/lib/other.c"}, "dynamic": False},
+            unres["callees"],
+        )
+
+        # title_only_fn: file recovered from node title when VCG label lacks file:line:col
+        title_only = fns_by_name["title_only_fn"]
+        self.assertEqual(title_only["file"], "/app/decl.c")
+        self.assertTrue(title_only["called_from_other_file"])
 
         # ext_lib: no file/line/stack_size -> those keys must be omitted (MISSING), never None
         ext_lib = fns_by_name["ext_lib"]
@@ -156,11 +184,21 @@ class TestJsonReport(unittest.TestCase):
         self.assertNotIn("line", ext_lib)
         self.assertNotIn("stack_size", ext_lib)
         self.assertNotIn("stack_qualifiers", ext_lib)
+        self.assertEqual(ext_lib["callers"], [{"from": unres_ref, "to": {"name": "ext_lib"}, "dynamic": False}])
+
         self.assertEqual(
             thread_main["callees"],
             [
-                {"from": thread_main["address"], "to": worker["address"], "dynamic": False},
-                {"from": thread_main["address"], "to": unres["address"], "dynamic": False},
+                {
+                    "from": {"name": "thread_main", "file": "/app/main.c"},
+                    "to": {"name": "worker", "file": "/app/worker.c"},
+                    "dynamic": False,
+                },
+                {
+                    "from": {"name": "thread_main", "file": "/app/main.c"},
+                    "to": {"name": "unres_fn", "file": "/app/main.c"},
+                    "dynamic": False,
+                },
             ],
         )
 
@@ -171,10 +209,33 @@ class TestJsonReport(unittest.TestCase):
             json_str = print_json_stack_size_report(self.report, output_path=None, tag="test_run")
         self.assertEqual(buf.getvalue().strip(), json_str.strip())
 
-        adapter = TypeAdapter(dict[str, TagEntryModel])
-        validated = adapter.validate_json(json_str)
-        self.assertIn("test_run", validated)
-        self.assertEqual(len(validated["test_run"].functions), 5)
+        validated = Report.model_validate_json(json_str)
+        self.assertIn("test_run", validated.root)
+        self.assertEqual(len(validated.root["test_run"].functions), 6)
+
+        # Verify schema.json matches the Pydantic Report schema and also accepts integer puncover addresses
+        schema_path = os.path.join(os.path.dirname(__file__), "..", "szuncover", "schema.json")
+        with open(schema_path, encoding="utf-8") as schema_file:
+            disk_schema = json.load(schema_file)
+        expected_schema = Report.model_json_schema()
+        expected_schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+        self.assertEqual(disk_schema, expected_schema)
+
+        puncover_compat_payload = {
+            "elf_run": {
+                "timestamp": "2026-12-17T12:00:00+00:00",
+                "functions": [
+                    {
+                        "name": "reset_handler",
+                        "address": 134217728,
+                        "size": 24,
+                        "callees": [{"from": 134217728, "to": 134217760, "dynamic": False}],
+                    }
+                ],
+            }
+        }
+        validated_elf = TypeAdapter(dict[str, TagEntry]).validate_python(puncover_compat_payload)
+        self.assertEqual(validated_elf["elf_run"].functions[0].address, 134217728)
 
     def test_cli_json_stdout_and_file_export_and_overflow_exit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -323,6 +384,5 @@ class TestJsonReport(unittest.TestCase):
             self.assertEqual(set(prefixed.keys()), {"nightly_board_alpha", "nightly_board_beta"})
 
             if HAS_PYDANTIC:
-                adapter = TypeAdapter(dict[str, TagEntryModel])
-                adapter.validate_json(diff_raw)
-                adapter.validate_json(board_raw)
+                Report.model_validate_json(diff_raw)
+                Report.model_validate_json(board_raw)

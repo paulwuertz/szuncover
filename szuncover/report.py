@@ -267,6 +267,22 @@ def print_markdown_stack_size_report(report: FirmwareReport):
         sys.exit(1)
 
 
+def _get_entry_file(entry: FunctionCalleeEntry) -> str | None:
+    if entry.node.label and entry.node.label.file_name:
+        return entry.node.label.file_name
+    if ":" in entry.node.title:
+        file_part = entry.node.title.split(":", 1)[0]
+        if file_part:
+            return file_part
+    return None
+
+
+def _build_fn_ref(name: str, file_name: str | None = None) -> dict[str, str]:
+    if file_name:
+        return {"name": name, "file": file_name}
+    return {"name": name}
+
+
 def build_json_tag_entry(
     report: FirmwareReport,
     timestamp: str | None = None,
@@ -274,7 +290,8 @@ def build_json_tag_entry(
     real_fn_names = sorted(
         name for name, entry in report.fn_callee_map.items() if entry.node.title != GCC_INDIRECT_CALL_LABEL
     )
-    addr_by_name = {name: idx for idx, name in enumerate(real_fn_names)}
+    file_by_name = {name: _get_entry_file(report.fn_callee_map[name]) for name in real_fn_names}
+    ref_by_name = {name: _build_fn_ref(report.fn_callee_map[name].title, file_by_name[name]) for name in real_fn_names}
 
     callees_by_name: dict[str, list[dict[str, object]]] = {name: [] for name in real_fn_names}
     callers_by_name: dict[str, list[dict[str, object]]] = {name: [] for name in real_fn_names}
@@ -282,49 +299,55 @@ def build_json_tag_entry(
 
     for caller_name in real_fn_names:
         caller_entry = report.fn_callee_map[caller_name]
-        caller_addr = addr_by_name[caller_name]
-        caller_file = caller_entry.node.label.file_name if caller_entry.node.label else None
+        caller_ref = ref_by_name[caller_name]
+        caller_file = file_by_name[caller_name]
 
         for edge in caller_entry.edges:
             if edge.targetname == GCC_INDIRECT_CALL_LABEL:
-                callees_by_name[caller_name].append({"from": caller_addr, "dynamic": True})
+                callees_by_name[caller_name].append({"from": dict(caller_ref), "dynamic": True})
                 continue
 
             target_name = normalize_fn_name(edge.targetname, report.fn_callee_map)
             is_dynamic = bool(edge.dynamic)
-            if target_name in addr_by_name:
-                callee_addr = addr_by_name[target_name]
-                call_obj: dict[str, object] = {
-                    "from": caller_addr,
-                    "to": callee_addr,
+            if target_name in ref_by_name:
+                callee_ref = ref_by_name[target_name]
+                callees_by_name[caller_name].append({
+                    "from": dict(caller_ref),
+                    "to": dict(callee_ref),
                     "dynamic": is_dynamic,
-                }
-                callees_by_name[caller_name].append(call_obj)
-                callers_by_name[target_name].append(dict(call_obj))
+                })
+                callers_by_name[target_name].append({
+                    "from": dict(caller_ref),
+                    "to": dict(callee_ref),
+                    "dynamic": is_dynamic,
+                })
                 if caller_file:
                     caller_files_by_name[target_name].append(caller_file)
             else:
-                callees_by_name[caller_name].append({"from": caller_addr, "dynamic": is_dynamic})
+                target_parts = edge.targetname.split(":", 1)
+                unmatched_file = target_parts[0] if len(target_parts) == 2 and target_parts[0] else None
+                callees_by_name[caller_name].append({
+                    "from": dict(caller_ref),
+                    "to": _build_fn_ref(target_name, unmatched_file),
+                    "dynamic": is_dynamic,
+                })
 
     functions: list[dict[str, object]] = []
     for fn_name in real_fn_names:
         entry = report.fn_callee_map[fn_name]
         label = entry.node.label
+        entry_file = file_by_name[fn_name]
         fn_symbol: dict[str, object] = {
             "name": entry.title,
-            "address": addr_by_name[fn_name],
-            "size": 0,
         }
-        if label and label.file_name:
-            fn_symbol["file"] = label.file_name
+        if entry_file:
+            fn_symbol["file"] = entry_file
         if label and isinstance(label.line, int):
             fn_symbol["line"] = label.line
         fn_symbol["callers"] = callers_by_name[fn_name]
         fn_symbol["callees"] = callees_by_name[fn_name]
-        if label and label.file_name:
-            fn_symbol["called_from_other_file"] = any(
-                c_file != label.file_name for c_file in caller_files_by_name[fn_name]
-            )
+        if entry_file:
+            fn_symbol["called_from_other_file"] = any(c_file != entry_file for c_file in caller_files_by_name[fn_name])
         fn_symbol["performs_indirect_call"] = bool(
             entry.performs_indirect_call
             or any(e.targetname == GCC_INDIRECT_CALL_LABEL or e.dynamic for e in entry.edges)
