@@ -267,6 +267,13 @@ def print_stack_size_report(
         )
         for fn_name in sorted(curr_stats.unbounded_dynamic_stack):
             logger.warning(f"\t\t* {fn_name}")
+    if ref_stats.duplicate_global_definitions or curr_stats.duplicate_global_definitions:
+        logger.warning(
+            f"\t* {len(ref_stats.duplicate_global_definitions)} -> {len(curr_stats.duplicate_global_definitions)} "
+            f"duplicate global definitions across .ci files:\n"
+        )
+        for fn_name, locs in sorted(curr_stats.duplicate_global_definitions.items()):
+            logger.warning(f"\t\t* {fn_name}: {', '.join(locs)}")
     if ref_stats.missing_dynamic_callers or curr_stats.missing_dynamic_callers:
         logger.warning(
             f"\t* {len(ref_stats.missing_dynamic_callers)} -> {len(curr_stats.missing_dynamic_callers)} "
@@ -431,6 +438,18 @@ def print_markdown_stack_size_report(
                 "Unbounded dynamic stack frames",
                 "Expand to see functions with unbounded dynamic stack in current build",
                 unbounded_body,
+            )
+        )
+    if curr_stats.duplicate_global_definitions:
+        dup_body = "\n* " + "\n* ".join(
+            f"{fn_name}: {', '.join(locs)}" for fn_name, locs in sorted(curr_stats.duplicate_global_definitions.items())
+        )
+        logger.info(
+            md_collapsible(
+                "warning",
+                "Duplicate global definitions",
+                "Expand to see duplicate global definitions across .ci files in current build",
+                dup_body,
             )
         )
 

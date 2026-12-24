@@ -24,6 +24,7 @@ class MissingStats:
     missing_stack_sizes: set[str] = field(default_factory=set)
     missing_dynamic_callers: set[str] = field(default_factory=set)
     unbounded_dynamic_stack: set[str] = field(default_factory=set)
+    duplicate_global_definitions: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -232,6 +233,19 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
                         existing.node = n
                         existing.tu_title = tu_title
                         existing.node_definition = source_location
+                elif not existing.is_local and is_stack_size_defined and has_definition:
+                    first_def = existing.node_definition or existing.tu_title or existing.node.title
+                    dup_loc = source_location or tu_title or n.title
+                    if dup_loc != first_def or tu_title != existing.tu_title:
+                        if first_def and first_def not in existing.duplicate_definitions:
+                            existing.duplicate_definitions.append(first_def)
+                        if dup_loc and dup_loc not in existing.duplicate_definitions:
+                            existing.duplicate_definitions.append(dup_loc)
+                        logger.warning(
+                            f"Duplicate global definition for '{symbol_key}' found in {dup_loc} "
+                            f"(already defined in {first_def}); may indicate __weak override, "
+                            f"stale .ci files, or multi-image build."
+                        )
                 elif is_stack_size_defined and not has_definition and existing.node_declaration is None:
                     existing.node_declaration = source_location
 
@@ -527,6 +541,8 @@ def get_missings_fn_stats(
         stats.missing_stack_sizes.add(fn.title)
     elif fn.node.label.stack_qualifier and fn.node.label.stack_qualifier.strip() == "dynamic":
         stats.unbounded_dynamic_stack.add(fn.symbol_key or fn.title)
+    if fn.duplicate_definitions:
+        stats.duplicate_global_definitions[fn.symbol_key or fn.title] = list(fn.duplicate_definitions)
     for call_edge in fn.edges:
         # log indirect calls
         if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:

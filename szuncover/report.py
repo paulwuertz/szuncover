@@ -214,6 +214,10 @@ def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge]):
         )
         for fn_name in sorted(stats.unbounded_dynamic_stack):
             logger.warning(f"\t\t* {fn_name}")
+    if stats.duplicate_global_definitions:
+        logger.warning(f"\t* {len(stats.duplicate_global_definitions)} duplicate global definitions across .ci files:")
+        for fn_name, locs in sorted(stats.duplicate_global_definitions.items()):
+            logger.warning(f"\t\t* {fn_name}: {', '.join(locs)}")
     if stats.missing_dynamic_callers:
         nr_unfound_dyn_calls = len(stats.missing_dynamic_callers)
         logger.warning(f"\t* {nr_unfound_dyn_calls} configured dynamic call callers not found in any .ci file:")
@@ -275,6 +279,8 @@ def print_markdown_stack_size_report(report: FirmwareReport):
         print(f"* {nrMissingDynamicCallers} configured dynamic call callers not found in any .ci file")
     if stats.unbounded_dynamic_stack:
         print(f"* {len(stats.unbounded_dynamic_stack)} functions with unbounded dynamic stack (e.g. alloca/VLA)")
+    if stats.duplicate_global_definitions:
+        print(f"* {len(stats.duplicate_global_definitions)} duplicate global definitions across .ci files")
     # TODO %d dynamic calls are already resolved.\n"
     print("\n**Note**: The number of dynamic calls might be higher then the number of dynamic branch instructions.")
     print("      Like in a workqueue a single dynamic branch can execute more then on work tasks.")
@@ -306,6 +312,13 @@ def print_markdown_stack_size_report(report: FirmwareReport):
             "warning", "Unbounded dynamic stack frames", missingWarnSummary, unboundedBody
         )
         logger.info(unboundedWarning)
+
+    if stats.duplicate_global_definitions:
+        dupBody = "\n* " + "\n* ".join(
+            f"{fn_name}: {', '.join(locs)}" for fn_name, locs in sorted(stats.duplicate_global_definitions.items())
+        )
+        dupWarning = md_collapsible("warning", "Duplicate global definitions", missingWarnSummary, dupBody)
+        logger.info(dupWarning)
 
     if report.has_overflows:
         sys.exit(1)

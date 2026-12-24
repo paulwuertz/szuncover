@@ -149,6 +149,11 @@ def print_stack_size_report(wildcard_path: str, config: SZuncoverConfig) -> Mult
             logger.warning(f"\t* {nr_unbounded} functions with unbounded dynamic stack (e.g. alloca/VLA):")
             for fn_name in sorted(stats.unbounded_dynamic_stack):
                 logger.warning(f"\t\t* {fn_name}")
+        if stats.duplicate_global_definitions:
+            nr_dups = len(stats.duplicate_global_definitions)
+            logger.warning(f"\t* {nr_dups} duplicate global definitions across .ci files:")
+            for fn_name, locs in sorted(stats.duplicate_global_definitions.items()):
+                logger.warning(f"\t\t* {fn_name}: {', '.join(locs)}")
         if stats.missing_dynamic_callers:
             nr_unmatched = len(stats.missing_dynamic_callers)
             logger.warning(f"\t* {nr_unmatched} configured dynamic calls not found in any .ci file: ")
@@ -226,7 +231,11 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
     for board in multi_report.boards:
         stats = get_total_missings(board.report.fn_callee_map, config.dynamic_calls)
         if not (
-            stats.missing_stack_sizes or stats.missing_calls or stats.unresolved_calls or stats.unbounded_dynamic_stack
+            stats.missing_stack_sizes
+            or stats.missing_calls
+            or stats.unresolved_calls
+            or stats.unbounded_dynamic_stack
+            or stats.duplicate_global_definitions
         ):
             continue
         detail_sections: list[str] = []
@@ -244,6 +253,11 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
         if stats.unbounded_dynamic_stack:
             unbounded = "\n* ".join(sorted(stats.unbounded_dynamic_stack))
             detail_sections.append(f"**Unbounded dynamic stack frames**\n\n* {unbounded}\n")
+        if stats.duplicate_global_definitions:
+            dups = "\n* ".join(
+                f"{fn}: {', '.join(locs)}" for fn, locs in sorted(stats.duplicate_global_definitions.items())
+            )
+            detail_sections.append(f"**Duplicate global definitions**\n\n* {dups}\n")
         logger.info(
             md_collapsible(
                 "warning",

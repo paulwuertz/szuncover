@@ -4,6 +4,7 @@ from szuncover.calltree import (
     add_fn_calls_to_entries,
     build_call_graph,
     get_all_edges_from_vcg_graphs,
+    get_total_missings,
     map_vcg_nodes_to_call_entries,
     normalize_fn_name,
     split_file_and_symbol,
@@ -391,3 +392,29 @@ edge: { sourcename: "/app/driver_b.c:worker_thread" targetname: "__indirect_call
         self.assertTrue(any("Ambiguous thread symbol 'worker_thread'" in msg for msg in logs.output))
         # Conservatively picks worst-case match
         self.assertEqual(amb_report.threads[0].worst_stack_use, 64 + 128)
+
+    def test_duplicate_global_definitions_warn_and_are_tracked_in_missing_stats(self):
+        tu_weak = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/hal/weak_hook.c"
+node: { title: "fault_hook" label: "fault_hook\\n/hal/weak_hook.c:5:1\\n8 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        tu_strong = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/app_hook.c"
+node: { title: "fault_hook" label: "fault_hook\\n/app/app_hook.c:12:1\\n64 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        with self.assertLogs(level="WARNING") as logs:
+            fn_map = build_call_graph([tu_weak, tu_strong])
+        self.assertTrue(any("Duplicate global definition for 'fault_hook'" in m for m in logs.output))
+        self.assertEqual(
+            fn_map["fault_hook"].duplicate_definitions,
+            ["/hal/weak_hook.c", "/app/app_hook.c"],
+        )
+        stats = get_total_missings(fn_map)
+        self.assertEqual(
+            stats.duplicate_global_definitions,
+            {"fault_hook": ["/hal/weak_hook.c", "/app/app_hook.c"]},
+        )

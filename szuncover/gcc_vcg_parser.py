@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 GCC_INDIRECT_CALL_LABEL = "__indirect_call"
 
@@ -49,6 +49,7 @@ class FunctionCalleeEntry:
     node_definition: str | None = None
     performs_indirect_call: bool = False
     tu_title: str | None = None
+    duplicate_definitions: list[str] = field(default_factory=list)
 
 
 class VCG_Parser:

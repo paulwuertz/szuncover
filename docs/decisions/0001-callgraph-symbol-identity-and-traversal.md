@@ -121,5 +121,5 @@ An audit of `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/r
 
 ### Build Directory & Linker Filtering (Future Enhancement)
 
-- [ ] Detect and warn on duplicate global definitions across `.ci` files (e.g., `__weak` defaults vs strong overrides, stale `.ci` files, or multi-image sysbuild directories).
+- [x] Detect and warn on duplicate global definitions across `.ci` files (e.g., `__weak` defaults vs strong overrides, stale `.ci` files, or multi-image sysbuild directories).
 - [ ] Explore optional cross-checking against the linked `.elf` / `.map` file (when provided) to filter out unlinked archive objects, `--gc-sections` dead code, and overridden weak symbols.
