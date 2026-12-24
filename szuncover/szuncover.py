@@ -13,6 +13,12 @@ from szuncover.calltree import (
     get_vcg_graphs_from_build_dir,
 )
 from szuncover.config import load_config
+from szuncover.linker_filter import (
+    LinkedSymbolInfo,
+    filter_vcg_graphs_by_linked_symbols,
+    parse_elf_function_symbols,
+    parse_map_function_symbols,
+)
 from szuncover.report import (
     get_report,
     print_json_stack_size_report,
@@ -86,13 +92,40 @@ def parse_args():
         "--json_tag",
         help="Tag key (or prefix for --boardreport) in exported JSON report (defaults to build folder name / board name)",
     )
+    argparser.add_argument(
+        "--elf_file",
+        help="Optional linked ELF binary used to filter out unlinked / --gc-sections dead functions and weak overrides",
+    )
+    argparser.add_argument(
+        "--map_file",
+        help="Optional GNU ld .map file used to filter out unlinked / --gc-sections dead functions and weak overrides",
+    )
     argparser.add_argument("--version", action="version", version="%(prog)s " + version)
 
     return argparser.parse_args()
 
 
-def get_report_and_fnmap_from_build_dir(build_dir, config):
+def _load_linked_symbol_info(elf_file: str | None = None, map_file: str | None = None) -> LinkedSymbolInfo | None:
+    if not elf_file and not map_file:
+        return None
+    linked_info = LinkedSymbolInfo()
+    if map_file:
+        linked_info.merge(parse_map_function_symbols(map_file))
+    if elf_file:
+        linked_info.merge(parse_elf_function_symbols(elf_file))
+    return linked_info
+
+
+def get_report_and_fnmap_from_build_dir(
+    build_dir,
+    config,
+    elf_file: str | None = None,
+    map_file: str | None = None,
+):
     vcg_graphs = get_vcg_graphs_from_build_dir(build_dir)
+    linked_info = _load_linked_symbol_info(elf_file=elf_file, map_file=map_file)
+    if linked_info is not None:
+        vcg_graphs = filter_vcg_graphs_by_linked_symbols(vcg_graphs, linked_info)
     fn_callee_map = build_call_graph(vcg_graphs, config.dynamic_calls)
     edges = get_all_edges_from_vcg_graphs(vcg_graphs)
     report = get_report(fn_callee_map, config)
@@ -132,7 +165,9 @@ def main():
             boardreport.print_stack_size_report(args.boardreport, conf)
         return
 
-    report, edges = get_report_and_fnmap_from_build_dir(args.build_dir, conf)
+    report, edges = get_report_and_fnmap_from_build_dir(
+        args.build_dir, conf, elf_file=args.elf_file, map_file=args.map_file
+    )
     if args.diff:
         ref_report, ref_edges = get_report_and_fnmap_from_build_dir(args.diff, conf)
         if args.json_output:

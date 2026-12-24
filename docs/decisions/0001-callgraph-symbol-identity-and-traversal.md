@@ -1,6 +1,6 @@
 # DDR-0001: Callgraph Symbol Identity, Data Model, and Traversal Accuracy
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-24
 - **Affected modules:** `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/report.py`, `szuncover/diff.py`, `szuncover/boardreport.py`
 
@@ -122,4 +122,4 @@ An audit of `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/r
 ### Build Directory & Linker Filtering (Future Enhancement)
 
 - [x] Detect and warn on duplicate global definitions across `.ci` files (e.g., `__weak` defaults vs strong overrides, stale `.ci` files, or multi-image sysbuild directories).
-- [ ] Explore optional cross-checking against the linked `.elf` / `.map` file (when provided) to filter out unlinked archive objects, `--gc-sections` dead code, and overridden weak symbols.
+- [x] Explore optional cross-checking against the linked `.elf` / `.map` file (when provided) to filter out unlinked archive objects, `--gc-sections` dead code, and overridden weak symbols.
