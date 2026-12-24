@@ -105,12 +105,12 @@ def get_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverC
 
         if thread_name in fn_callee_map:
             threadstats.root = fn_callee_map[thread_name]
-            thread_worst_by_fn: dict[str, int] = {}
+            thread_memo: dict[str, tuple[int, list[FunctionCalleeEntry]]] = {}
             worst_stack_size, threadstats.max_stack_call_path = deepest_call_tree(
-                threadstats.root, fn_callee_map, stats, worst_stack_by_fn=thread_worst_by_fn
+                threadstats.root, fn_callee_map, stats, memo=thread_memo
             )
             threadstats.worst_stack_use = worst_stack_size
-            for fn_key, fn_worst in thread_worst_by_fn.items():
+            for fn_key, (fn_worst, _) in thread_memo.items():
                 prev = report.fn_worst_stack_use.get(fn_key)
                 if prev is None or fn_worst > prev:
                     report.fn_worst_stack_use[fn_key] = fn_worst

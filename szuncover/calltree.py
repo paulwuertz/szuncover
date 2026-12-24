@@ -207,12 +207,13 @@ def deepest_call_tree(
     fn_callee_map: dict[str, FunctionCalleeEntry],
     stats: MissingStats,
     visited=None,
-    worst_stack_by_fn: dict[str, int] | None = None,
+    memo: dict[str, tuple[int, list[FunctionCalleeEntry]]] | None = None,
 ) -> tuple[int, list[FunctionCalleeEntry]]:
-    if worst_stack_by_fn is None:
-        worst_stack_by_fn = {}
-    if f.title in worst_stack_by_fn:
-        return (worst_stack_by_fn[f.title], [])
+    if memo is None:
+        memo = {}
+    if f.title in memo:
+        cached_stack, cached_path = memo[f.title]
+        return (cached_stack, list(cached_path))
     visited = [f] + (visited or [])
     result: tuple[int, list[FunctionCalleeEntry]] = (0, [])
 
@@ -225,11 +226,11 @@ def deepest_call_tree(
             continue
         callee_node = fn_callee_map[callee_name]
         if callee_node not in visited:
-            candidate = deepest_call_tree(callee_node, fn_callee_map, stats, visited, worst_stack_by_fn)
+            candidate = deepest_call_tree(callee_node, fn_callee_map, stats, visited, memo)
             if candidate[0] > result[0]:
                 result = candidate
 
     stack_size = f.node.label.stack_size if isinstance(f.node.label.stack_size, int) else 0
     result = (result[0] + stack_size, [f] + result[1])
-    worst_stack_by_fn[f.title] = result[0]
+    memo[f.title] = (result[0], list(result[1]))
     return result
