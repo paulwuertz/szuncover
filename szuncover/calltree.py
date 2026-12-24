@@ -304,9 +304,17 @@ def _append_configured_dynamic_callees(
     name_index: dict[str, list[str]] | None = None,
 ) -> None:
     caller_entry.performs_indirect_call = True
-    existing_targets = {edge.targetname for edge in caller_entry.edges}
+    existing_targets: set[str] = set()
+    for edge in caller_entry.edges:
+        if edge.resolved_target:
+            existing_targets.add(edge.resolved_target)
+        elif fn_callee_map is not None:
+            existing_targets.add(normalize_fn_name(edge.targetname, fn_callee_map))
+        else:
+            existing_targets.add(edge.targetname)
+
     for callee in callees:
-        if callee is None or callee in existing_targets:
+        if callee is None:
             continue
         resolved_keys: list[str] = []
         if fn_callee_map is not None:
@@ -338,6 +346,9 @@ def _append_configured_dynamic_callees(
                 )
                 existing_targets.add(target_key)
         else:
+            normalized_callee = normalize_fn_name(callee, fn_callee_map) if fn_callee_map is not None else callee
+            if normalized_callee in existing_targets:
+                continue
             caller_entry.edges.append(
                 VCG_Edge(
                     sourcename=caller_entry.symbol_key or caller_entry.title,
@@ -348,7 +359,7 @@ def _append_configured_dynamic_callees(
                     resolved_target=None,
                 )
             )
-            existing_targets.add(callee)
+            existing_targets.add(normalized_callee)
 
 
 def _call_site_matches(edge_label: str | None, call_site: str) -> bool:
@@ -427,8 +438,7 @@ def _apply_dynamic_call_resolutions(
                     matched_idx = idx
                     consumed_indices.add(idx)
                     break
-            fallback_label = caller_entry.edges[0].label if caller_entry.edges else None
-            matched_label = caller_entry.edges[matched_idx].label if matched_idx is not None else fallback_label
+            matched_label = caller_entry.edges[matched_idx].label if matched_idx is not None else None
             resolved_callees.append((dyn_entry.callees or [], matched_label))
 
         if consumed_indices:

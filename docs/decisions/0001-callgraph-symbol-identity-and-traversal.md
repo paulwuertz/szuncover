@@ -116,7 +116,7 @@ An audit of `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/r
 ### Dynamic Calls & Stack Diagnostics (`szuncover/calltree.py`, `szuncover/report.py`, `szuncover/diff.py`, `szuncover/boardreport.py`)
 
 - [x] Avoid suppressing all `__indirect_call` edges on a caller when only a subset of its indirect call sites are resolved (or track indirect call-site counts / labels per edge).
-- [ ] Fix `_append_configured_dynamic_callees` duplicate detection to compare canonical/normalized targets rather than raw `edge.targetname`, and attach the actual `__indirect_call` edge label instead of the first arbitrary edge's label.
+- [x] Fix `_append_configured_dynamic_callees` duplicate detection to compare canonical/normalized targets rather than raw `edge.targetname`, and attach the actual `__indirect_call` edge label instead of the first arbitrary edge's label.
 - [ ] Track and report unbounded dynamic stack frames (`stack_qualifier == "dynamic"`, e.g. `alloca` / VLAs) in `MissingStats` and CLI/Markdown/JSON diagnostics.
 
 ### Build Directory & Linker Filtering (Future Enhancement)

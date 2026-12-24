@@ -152,3 +152,35 @@ edge: { sourcename: "dispatch" targetname: "__indirect_call" label: "/app/main.c
         )
         self.assertEqual(rep_both.threads[0].worst_stack_use, 16 + 48)
         self.assertEqual(rep_both.threads[0].errors.unresolved_calls, {})
+
+    def test_dynamic_callee_dedup_uses_canonical_targets_and_indirect_edge_label(self):
+        graph_str = """graph: { title: "/app/main.c"
+node: { title: "dispatch" label: "dispatch\\n/app/main.c:20:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "no_indirect_fn" label: "no_indirect_fn\\n/app/main.c:50:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/main.c:static_cb" label: "static_cb\\n/app/main.c:30:1\\n24 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "other_cb" label: "other_cb\\n/app/main.c:40:1\\n48 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
+edge: { sourcename: "dispatch" targetname: "/app/main.c:static_cb" label: "/app/main.c:21:5" }
+edge: { sourcename: "dispatch" targetname: "__indirect_call" label: "/app/main.c:25:9" }
+edge: { sourcename: "no_indirect_fn" targetname: "/app/main.c:static_cb" label: "/app/main.c:51:5" }
+}
+"""
+        graph = VCG_Parser.parse_vcg_graph(graph_str)
+        dyn = [
+            DynamicCallResolutions(caller="dispatch", callees=["static_cb", "other_cb"]),
+            DynamicCallResolutions(caller="no_indirect_fn", callees=["other_cb"]),
+        ]
+        fn_map = add_fn_calls_to_entries(
+            map_vcg_nodes_to_call_entries([graph]),
+            get_all_edges_from_vcg_graphs([graph]),
+            dyn,
+        )
+        # static_cb is NOT duplicated even though configured unqualified vs /app/main.c:static_cb
+        dispatch_targets = [e.resolved_target for e in fn_map["dispatch"].edges]
+        self.assertEqual(dispatch_targets, ["/app/main.c:static_cb", "other_cb"])
+        # other_cb gets the actual __indirect_call label (/app/main.c:25:9), not the direct call label (21:5)
+        other_edge = next(e for e in fn_map["dispatch"].edges if e.resolved_target == "other_cb")
+        self.assertEqual(other_edge.label, "/app/main.c:25:9")
+        # no_indirect_fn has no __indirect_call edge, so injected dynamic edge does not borrow line 51's direct label
+        no_ind_edge = next(e for e in fn_map["no_indirect_fn"].edges if e.resolved_target == "other_cb")
+        self.assertIsNone(no_ind_edge.label)
