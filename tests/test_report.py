@@ -105,3 +105,33 @@ class TestReport(unittest.TestCase):
         md_out = "\n".join(md_logs.output)
         self.assertIn("## Stack check", md_out)
         self.assertIn("* helper StackSize: 80 bytes (Sum: 112)", md_out)
+
+    def test_unbounded_dynamic_stack_frames_tracked_and_reported(self):
+        vla_graph = """graph: { title: "/app/vla.c"
+node: { title: "thread_vla" label: "thread_vla\\n/app/vla.c:10:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "alloca_fn" label: "alloca_fn\\n/app/vla.c:20:1\\n48 bytes (dynamic)\\n1 dynamic objects" shape: box }
+node: { title: "bounded_fn" label: "bounded_fn\\n/app/vla.c:30:1\\n64 bytes (dynamic,bounded)\\n1 dynamic objects" shape: box }
+edge: { sourcename: "thread_vla" targetname: "alloca_fn" label: "/app/vla.c:12:5" }
+edge: { sourcename: "thread_vla" targetname: "bounded_fn" label: "/app/vla.c:13:5" }
+}
+"""
+        config = SZuncoverConfig(
+            threads=[ThreadConfig(thread_entry_name="thread_vla", stack_size=256)],
+            dynamic_calls=None,
+        )
+        report, edges = _build_report(vla_graph, config)
+        # Only exact "dynamic" is flagged as unbounded; "dynamic,bounded" is NOT
+        self.assertEqual(report.threads[0].errors.unbounded_dynamic_stack, {"alloca_fn"})
+
+        with self.assertLogs(level="INFO") as cli_logs:
+            print_stack_size_report(report, edges)
+        cli_out = "\n".join(cli_logs.output)
+        self.assertIn("1 functions with unbounded dynamic stack", cli_out)
+        self.assertIn("alloca_fn", cli_out)
+
+        stdout_buf = io.StringIO()
+        with redirect_stdout(stdout_buf), self.assertLogs(level="INFO") as md_logs:
+            print_markdown_stack_size_report(report)
+        md_out = stdout_buf.getvalue() + "\n" + "\n".join(md_logs.output)
+        self.assertIn("Unbounded dynamic stack frames", md_out)
+        self.assertIn("alloca_fn", md_out)

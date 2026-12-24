@@ -25,6 +25,10 @@ extensions = [
     "myst_parser",
 ]
 
+myst_enable_extensions = [
+    "tasklist",
+]
+
 source_suffix = {
     ".rst": "restructuredtext",
     ".md": "markdown",

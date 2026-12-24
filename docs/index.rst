@@ -30,3 +30,9 @@ Contents
    usage
    configuration
    api
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Design Decision Records
+
+   decisions/index

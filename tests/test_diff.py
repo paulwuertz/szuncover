@@ -6,6 +6,7 @@ from unittest.mock import patch
 from szuncover import diff, szuncover
 from szuncover.calltree import (
     add_fn_calls_to_entries,
+    build_call_graph,
     get_all_edges_from_vcg_graphs,
     map_vcg_nodes_to_call_entries,
 )
@@ -68,15 +69,15 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(len(report.threads), 3)
 
         t_a = report.threads[0]
-        self.assertEqual(t_a.ref.root.worst_stack_use, 80)
-        self.assertEqual(t_a.current.root.worst_stack_use, 112)
+        self.assertEqual(t_a.ref.worst_stack_use, 80)
+        self.assertEqual(t_a.current.worst_stack_use, 112)
         self.assertEqual(t_a.stack_use_diff, 32)
         self.assertAlmostEqual(t_a.stack_use_percent_diff, 12.5)
         self.assertEqual([e.title for e in t_a.current.max_stack_call_path], ["thread_a", "helper"])
 
         t_b = report.threads[1]
-        self.assertEqual(t_b.ref.root.worst_stack_use, 80)
-        self.assertEqual(t_b.current.root.worst_stack_use, 48)
+        self.assertEqual(t_b.ref.worst_stack_use, 80)
+        self.assertEqual(t_b.current.worst_stack_use, 48)
         self.assertEqual(t_b.stack_use_diff, -32)
         self.assertAlmostEqual(t_b.stack_use_percent_diff, -25.0)
         self.assertEqual(t_b.unresolved_calls_diff, -1)
@@ -241,3 +242,39 @@ class TestDiff(unittest.TestCase):
             ):
                 szuncover.main()
             self.assertIn("| thread_a | 80 | 112 | +32 |", "\n".join(md_logs.output))
+
+    def test_diff_duplicate_static_functions_is_deterministic_across_tu_order(self):
+        ref_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_a.c"
+node: { title: "/app/driver_a.c:init" label: "init\\n/app/driver_a.c:10:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        ref_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_b.c"
+node: { title: "/app/driver_b.c:init" label: "init\\n/app/driver_b.c:10:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        curr_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_a.c"
+node: { title: "/app/driver_a.c:init" label: "init\\n/app/driver_a.c:10:1\\n48 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        curr_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_b.c"
+node: { title: "/app/driver_b.c:init" label: "init\\n/app/driver_b.c:10:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        cfg = SZuncoverConfig(threads=[], dynamic_calls=None)
+        ref_report = get_report(build_call_graph([ref_a, ref_b]), cfg)
+        curr_report = get_report(build_call_graph([curr_b, curr_a]), cfg)
+        diff_rep = diff.get_diff_report(curr_report, ref_report, cfg)
+
+        self.assertEqual(len(diff_rep.changed_functions), 1)
+        changed = diff_rep.changed_functions[0]
+        self.assertEqual(changed.name, "/app/driver_a.c:init")
+        self.assertEqual(changed.file, "/app/driver_a.c")
+        self.assertEqual(changed.stack_size_diff, 32)

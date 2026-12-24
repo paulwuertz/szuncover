@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 GCC_INDIRECT_CALL_LABEL = "__indirect_call"
 
@@ -27,6 +27,8 @@ class VCG_Edge:
     targetname: str
     label: str | None = None
     dynamic: bool = False
+    tu_title: str | None = None
+    resolved_target: str | None = None
 
 
 @dataclass
@@ -41,11 +43,13 @@ class FunctionCalleeEntry:
     title: str
     node: VCG_Node
     edges: list[VCG_Edge]
-    worst_stack_use: int
-    visited: bool
+    symbol_key: str = ""
+    is_local: bool = False
     node_declaration: str | None = None
     node_definition: str | None = None
     performs_indirect_call: bool = False
+    tu_title: str | None = None
+    duplicate_definitions: list[str] = field(default_factory=list)
 
 
 class VCG_Parser:
@@ -69,14 +73,21 @@ class VCG_Parser:
             return VCG_Label(
                 function_name=function_name,
             )
-        if function_name and line and column and file_name and len(vcg_label_lines) == 2:
+        if function_name and line is not None and column is not None and file_name and len(vcg_label_lines) == 2:
             return VCG_Label(
                 function_name=function_name,
                 file_name=file_name,
                 line=line,
                 column=column,
             )
-        elif function_name and line and column and file_name and stack_size and stack_qualifier:
+        elif (
+            function_name
+            and line is not None
+            and column is not None
+            and file_name
+            and stack_size is not None
+            and stack_qualifier
+        ):
             return VCG_Label(
                 function_name=function_name,
                 file_name=file_name,
@@ -142,11 +153,11 @@ class VCG_Parser:
         for line in lines[1:]:
             line = line.removesuffix(" }")
             if line.startswith("node: { "):
-                node_str = line.replace("^node: { ", "")
+                node_str = line.removeprefix("node: { ")
                 n = VCG_Parser.parse_node(node_str)
                 nodes += [n]
             elif line.startswith("edge: { "):
-                edge_str = line.replace("edge: { ", "")
+                edge_str = line.removeprefix("edge: { ")
                 e = VCG_Parser.parse_edge(edge_str)
                 edges += [e]
             elif line.startswith("}"):

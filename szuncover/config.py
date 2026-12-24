@@ -21,10 +21,15 @@ class ThreadConfig:
 class DynamicCallResolutions:
     caller: str
     callees: list[str | None]
+    call_site: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> "DynamicCallResolutions":
-        return cls(caller=data.get("caller"), callees=data.get("callees"))
+        return cls(
+            caller=data.get("caller"),
+            callees=data.get("callees"),
+            call_site=data.get("call_site"),
+        )
 
 
 @dataclass
