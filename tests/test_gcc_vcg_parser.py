@@ -110,3 +110,70 @@ edge: { sourcename: "n0" targetname: "n1" label: "/app/src/led.c:219:3" }
         )
         test = VCG_Parser.parse_vcg_graph(test_graph)
         self.assertEqual(test, ref, "test minimal vcg graph parse matches")
+
+    def test_parse_zero_byte_stack_and_zero_location(self):
+        zero_stack_label = "leaf_fn\\n/app/src/leaf.c:12:1\\n0 bytes (static)\\n0 dynamic objects"
+        self.assertEqual(
+            VCG_Parser.parse_vcg_label_attributes(zero_stack_label),
+            VCG_Label(
+                file_name="/app/src/leaf.c",
+                function_name="leaf_fn",
+                line=12,
+                column=1,
+                stack_size=0,
+                stack_qualifier="static",
+            ),
+        )
+
+        artificial_decl_label = "__static_init\\n/app/src/init.cpp:0:0"
+        self.assertEqual(
+            VCG_Parser.parse_vcg_label_attributes(artificial_decl_label),
+            VCG_Label(
+                file_name="/app/src/init.cpp",
+                function_name="__static_init",
+                line=0,
+                column=0,
+            ),
+        )
+
+        artificial_su_label = "__static_init\\n/app/src/init.cpp:0:0\\n0 bytes (static)"
+        self.assertEqual(
+            VCG_Parser.parse_vcg_label_attributes(artificial_su_label),
+            VCG_Label(
+                file_name="/app/src/init.cpp",
+                function_name="__static_init",
+                line=0,
+                column=0,
+                stack_size=0,
+                stack_qualifier="static",
+            ),
+        )
+
+    def test_parse_cpp_mangled_and_windows_drive_paths(self):
+        graph_str = """graph: { title: "C:\\\\proj\\\\src\\\\sensor.cpp"
+node: { title: "_ZN6Sensor4readEi" label: "Sensor::read\\nC:\\\\proj\\\\src\\\\sensor.cpp:42:5\\n24 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "C:\\\\proj\\\\src\\\\sensor.cpp:helper" label: "helper\\nC:\\\\proj\\\\src\\\\sensor.cpp:10:1\\n0 bytes (static)\\n0 dynamic objects" shape: box }
+edge: { sourcename: "_ZN6Sensor4readEi" targetname: "C:\\\\proj\\\\src\\\\sensor.cpp:helper" label: "C:\\\\proj\\\\src\\\\sensor.cpp:45:9" }
+}
+"""
+        graph = VCG_Parser.parse_vcg_graph(graph_str)
+        self.assertEqual(graph.title, "C:\\\\proj\\\\src\\\\sensor.cpp")
+        self.assertEqual(len(graph.nodes), 2)
+        self.assertEqual(graph.nodes[0].title, "_ZN6Sensor4readEi")
+        self.assertEqual(
+            graph.nodes[0].label,
+            VCG_Label(
+                file_name="C:\\\\proj\\\\src\\\\sensor.cpp",
+                function_name="Sensor::read",
+                line=42,
+                column=5,
+                stack_size=24,
+                stack_qualifier="static",
+            ),
+        )
+        self.assertEqual(graph.nodes[1].title, "C:\\\\proj\\\\src\\\\sensor.cpp:helper")
+        self.assertEqual(graph.nodes[1].label.stack_size, 0)
+        self.assertEqual(graph.nodes[1].label.file_name, "C:\\\\proj\\\\src\\\\sensor.cpp")
+        self.assertEqual(len(graph.edges), 1)
+        self.assertEqual(graph.edges[0].sourcename, "_ZN6Sensor4readEi")
+        self.assertEqual(graph.edges[0].targetname, "C:\\\\proj\\\\src\\\\sensor.cpp:helper")
