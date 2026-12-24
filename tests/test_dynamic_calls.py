@@ -104,3 +104,51 @@ class TestDynamicCalls(unittest.TestCase):
         fn_callee_map, _ = self._parse(dynamic_calls)
         report = get_report(fn_callee_map, config)
         self.assertEqual(report.threads[0].worst_stack_use, 48)
+
+    def test_multiple_indirect_call_sites_preserve_unresolved_sites(self):
+        multi_site_graph = """graph: { title: "/app/main.c"
+node: { title: "dispatch" label: "dispatch\\n/app/main.c:20:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "cb_a" label: "cb_a\\n/app/main.c:30:1\\n24 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "cb_b" label: "cb_b\\n/app/main.c:40:1\\n48 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
+edge: { sourcename: "dispatch" targetname: "__indirect_call" label: "/app/main.c:22:5" }
+edge: { sourcename: "dispatch" targetname: "__indirect_call" label: "/app/main.c:28:5" }
+}
+"""
+        graph = VCG_Parser.parse_vcg_graph(multi_site_graph)
+        # 1. Resolving only one call_site leaves the second indirect site unresolved
+        dyn_partial = [DynamicCallResolutions(caller="dispatch", callees=["cb_a"], call_site="main.c:22:5")]
+        cfg_partial = SZuncoverConfig(
+            threads=[ThreadConfig(thread_entry_name="dispatch", stack_size=256)],
+            dynamic_calls=dyn_partial,
+        )
+        fn_map_partial = add_fn_calls_to_entries(
+            map_vcg_nodes_to_call_entries([graph]),
+            get_all_edges_from_vcg_graphs([graph]),
+            dyn_partial,
+        )
+        rep_partial = get_report(fn_map_partial, cfg_partial)
+        self.assertEqual(rep_partial.threads[0].worst_stack_use, 16 + 24)
+        self.assertEqual(rep_partial.threads[0].errors.unresolved_calls, {"dispatch": 1})
+        remaining_indirect = [e for e in fn_map_partial["dispatch"].edges if e.targetname == "__indirect_call"]
+        self.assertEqual([e.label for e in remaining_indirect], ["/app/main.c:28:5"])
+
+        # 2. Resolving both sites clears unresolved_calls completely
+        dyn_both = [
+            DynamicCallResolutions(caller="dispatch", callees=["cb_a"], call_site="main.c:22"),
+            DynamicCallResolutions(caller="dispatch", callees=["cb_b"], call_site="main.c:28"),
+        ]
+        fn_map_both = add_fn_calls_to_entries(
+            map_vcg_nodes_to_call_entries([graph]),
+            get_all_edges_from_vcg_graphs([graph]),
+            dyn_both,
+        )
+        rep_both = get_report(
+            fn_map_both,
+            SZuncoverConfig(
+                threads=[ThreadConfig(thread_entry_name="dispatch", stack_size=256)],
+                dynamic_calls=dyn_both,
+            ),
+        )
+        self.assertEqual(rep_both.threads[0].worst_stack_use, 16 + 48)
+        self.assertEqual(rep_both.threads[0].errors.unresolved_calls, {})

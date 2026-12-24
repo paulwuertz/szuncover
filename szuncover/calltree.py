@@ -351,12 +351,25 @@ def _append_configured_dynamic_callees(
             existing_targets.add(callee)
 
 
+def _call_site_matches(edge_label: str | None, call_site: str) -> bool:
+    if not edge_label:
+        return False
+    norm_label = edge_label.replace("\\", "/")
+    norm_site = call_site.replace("\\", "/")
+    if norm_label == norm_site or norm_label.endswith(f"/{norm_site}"):
+        return True
+    # Allow matching '<file>:<line>' against '<file>:<line>:<col>'
+    if norm_label.startswith(f"{norm_site}:"):
+        return True
+    return f"/{norm_site}:" in norm_label
+
+
 def _build_dynamic_caller_map(
     fn_callee_map: dict[str, FunctionCalleeEntry],
     dynamic_calls: list[DynamicCallResolutions] | None,
     name_index: dict[str, list[str]],
-) -> dict[str, list[str | None]]:
-    dynamic_caller_map: dict[str, list[str | None]] = {}
+) -> dict[str, list[DynamicCallResolutions]]:
+    dynamic_caller_map: dict[str, list[DynamicCallResolutions]] = {}
     if not dynamic_calls:
         return dynamic_caller_map
     for dyn_entry in dynamic_calls:
@@ -370,8 +383,59 @@ def _build_dynamic_caller_map(
             context="dynamic caller",
         )
         for caller_key in matched_callers:
-            dynamic_caller_map.setdefault(caller_key, []).extend(dyn_entry.callees or [])
+            dynamic_caller_map.setdefault(caller_key, []).append(dyn_entry)
     return dynamic_caller_map
+
+
+def _apply_dynamic_call_resolutions(
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    dynamic_caller_map: dict[str, list[DynamicCallResolutions]],
+    name_index: dict[str, list[str]],
+) -> None:
+    for caller_key, dyn_entries in dynamic_caller_map.items():
+        if caller_key not in fn_callee_map:
+            continue
+        caller_entry = fn_callee_map[caller_key]
+        indirect_indices = [
+            idx for idx, edge in enumerate(caller_entry.edges) if edge.targetname == GCC_INDIRECT_CALL_LABEL
+        ]
+        consumed_indices: set[int] = set()
+        resolved_callees: list[tuple[list[str | None], str | None]] = []
+
+        # 1. Process call_site-qualified entries first so they claim their exact indirect call site(s)
+        for dyn_entry in dyn_entries:
+            if not dyn_entry.call_site:
+                continue
+            matched_idx: int | None = None
+            for idx in indirect_indices:
+                if idx in consumed_indices:
+                    continue
+                if _call_site_matches(caller_entry.edges[idx].label, dyn_entry.call_site):
+                    matched_idx = idx
+                    consumed_indices.add(idx)
+                    break
+            matched_label = caller_entry.edges[matched_idx].label if matched_idx is not None else dyn_entry.call_site
+            resolved_callees.append((dyn_entry.callees or [], matched_label))
+
+        # 2. Process unlabelled entries, each consuming at most one remaining __indirect_call site
+        for dyn_entry in dyn_entries:
+            if dyn_entry.call_site:
+                continue
+            matched_idx = None
+            for idx in indirect_indices:
+                if idx not in consumed_indices:
+                    matched_idx = idx
+                    consumed_indices.add(idx)
+                    break
+            fallback_label = caller_entry.edges[0].label if caller_entry.edges else None
+            matched_label = caller_entry.edges[matched_idx].label if matched_idx is not None else fallback_label
+            resolved_callees.append((dyn_entry.callees or [], matched_label))
+
+        if consumed_indices:
+            caller_entry.edges = [edge for idx, edge in enumerate(caller_entry.edges) if idx not in consumed_indices]
+
+        for callees, edge_label in resolved_callees:
+            _append_configured_dynamic_callees(caller_entry, callees, edge_label, fn_callee_map, name_index)
 
 
 def add_fn_calls_to_entries(
@@ -383,7 +447,6 @@ def add_fn_calls_to_entries(
     dynamic_caller_map = _build_dynamic_caller_map(fn_callee_map, dynamic_calls, name_index)
 
     err_unmatched_edges: set[str] = set()
-    resolved_dynamic_callers: set[str] = set()
 
     for e in edges:
         caller_key = _resolve_edge_endpoint(e.sourcename, fn_callee_map, tu_title=e.tu_title)
@@ -393,27 +456,12 @@ def add_fn_calls_to_entries(
                 caller_entry.performs_indirect_call = True
             else:
                 e.resolved_target = _resolve_edge_endpoint(e.targetname, fn_callee_map, tu_title=e.tu_title)
-            if caller_key in dynamic_caller_map:
-                if e.targetname != GCC_INDIRECT_CALL_LABEL:
-                    _append_edge_dedup(caller_entry, e)
-                if caller_key not in resolved_dynamic_callers:
-                    _append_configured_dynamic_callees(
-                        caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map, name_index
-                    )
-                    resolved_dynamic_callers.add(caller_key)
-            else:
-                _append_edge_dedup(caller_entry, e)
+            _append_edge_dedup(caller_entry, e)
         else:
             err_unmatched_edges.add(e.sourcename)
             logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")
 
-    for caller_name, callees in dynamic_caller_map.items():
-        if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
-            _append_configured_dynamic_callees(
-                fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map, name_index=name_index
-            )
-            resolved_dynamic_callers.add(caller_name)
-
+    _apply_dynamic_call_resolutions(fn_callee_map, dynamic_caller_map, name_index)
     return fn_callee_map
 
 
@@ -426,7 +474,6 @@ def add_vcg_graphs_edges_to_entries(
     dynamic_caller_map = _build_dynamic_caller_map(fn_callee_map, dynamic_calls, name_index)
 
     err_unmatched_edges: set[str] = set()
-    resolved_dynamic_callers: set[str] = set()
 
     for vcg_graph in vcg_graphs:
         tu_title = vcg_graph.title or None
@@ -441,27 +488,12 @@ def add_vcg_graphs_edges_to_entries(
                     caller_entry.performs_indirect_call = True
                 else:
                     e.resolved_target = _resolve_edge_endpoint(e.targetname, fn_callee_map, tu_node_keys, tu_title)
-                if caller_key in dynamic_caller_map:
-                    if e.targetname != GCC_INDIRECT_CALL_LABEL:
-                        _append_edge_dedup(caller_entry, e)
-                    if caller_key not in resolved_dynamic_callers:
-                        _append_configured_dynamic_callees(
-                            caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map, name_index
-                        )
-                        resolved_dynamic_callers.add(caller_key)
-                else:
-                    _append_edge_dedup(caller_entry, e)
+                _append_edge_dedup(caller_entry, e)
             else:
                 err_unmatched_edges.add(e.sourcename)
                 logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")
 
-    for caller_name, callees in dynamic_caller_map.items():
-        if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
-            _append_configured_dynamic_callees(
-                fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map, name_index=name_index
-            )
-            resolved_dynamic_callers.add(caller_name)
-
+    _apply_dynamic_call_resolutions(fn_callee_map, dynamic_caller_map, name_index)
     return fn_callee_map
 
 
