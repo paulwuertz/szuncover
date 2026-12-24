@@ -42,6 +42,8 @@ class FunctionCalleeEntry:
     title: str
     node: VCG_Node
     edges: list[VCG_Edge]
+    symbol_key: str = ""
+    is_local: bool = False
     node_declaration: str | None = None
     node_definition: str | None = None
     performs_indirect_call: bool = False

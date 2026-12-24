@@ -166,3 +166,63 @@ node: { title: "callee_b" label: "callee_b\\n/app/tu_b.c:10:1\\n32 bytes (static
         self.assertEqual(fn_map["callee_b"].tu_title, "/app/tu_b.c")
         self.assertEqual(len(fn_map["entry_a"].edges), 1)
         self.assertEqual(fn_map["entry_a"].edges[0].tu_title, "/app/tu_a.c")
+
+    def test_canonical_keys_separate_static_duplicates_globals_clones_and_cpp_overloads(self):
+        tu_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_a.c"
+node: { title: "thread_a" label: "thread_a\\n/app/driver_a.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/driver_a.c:init" label: "init\\n/app/driver_a.c:10:1\\n24 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/driver_a.c:reset" label: "reset\\n/app/driver_a.c:20:1\\n8 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "foo" label: "foo\\n/app/driver_a.c:30:1\\n64 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "foo.part.0" label: "foo.part.0\\n/app/driver_a.c:30:1\\n128 bytes (static)\\n0 dynamic objects" shape: box }
+edge: { sourcename: "thread_a" targetname: "/app/driver_a.c:init" label: "/app/driver_a.c:2:5" }
+edge: { sourcename: "/app/driver_a.c:init" targetname: "/app/driver_a.c:reset" label: "/app/driver_a.c:11:5" }
+edge: { sourcename: "foo" targetname: "foo.part.0" label: "/app/driver_a.c:35:5" }
+}
+"""
+        )
+        tu_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_b.c"
+node: { title: "thread_b" label: "thread_b\\n/app/driver_b.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/driver_b.c:init" label: "init\\n/app/driver_b.c:10:1\\n256 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "reset" label: "reset\\n/app/driver_b.c:20:1\\n512 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "_ZN3Foo3barEi" label: "Foo::bar\\n/app/driver_b.cpp:30:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "_ZN3Foo3barEPKc" label: "Foo::bar\\n/app/driver_b.cpp:40:1\\n96 bytes (static)\\n0 dynamic objects" shape: box }
+edge: { sourcename: "thread_b" targetname: "/app/driver_b.c:init" label: "/app/driver_b.c:2:5" }
+edge: { sourcename: "/app/driver_b.c:init" targetname: "reset" label: "/app/driver_b.c:11:5" }
+edge: { sourcename: "_ZN3Foo3barEi" targetname: "_ZN3Foo3barEPKc" label: "/app/driver_b.cpp:32:5" }
+}
+"""
+        )
+        fn_map = build_call_graph([tu_a, tu_b])
+        self.assertIn("/app/driver_a.c:init", fn_map)
+        self.assertIn("/app/driver_b.c:init", fn_map)
+        self.assertIn("/app/driver_a.c:reset", fn_map)
+        self.assertIn("reset", fn_map)
+        self.assertIn("foo", fn_map)
+        self.assertIn("foo.part.0", fn_map)
+        self.assertIn("_ZN3Foo3barEi", fn_map)
+        self.assertIn("_ZN3Foo3barEPKc", fn_map)
+        self.assertTrue(fn_map["/app/driver_a.c:init"].is_local)
+        self.assertFalse(fn_map["reset"].is_local)
+
+        config = SZuncoverConfig(
+            threads=[
+                ThreadConfig(thread_entry_name="thread_a", stack_size=512),
+                ThreadConfig(thread_entry_name="thread_b", stack_size=1024),
+                ThreadConfig(thread_entry_name="foo", stack_size=512),
+                ThreadConfig(thread_entry_name="_ZN3Foo3barEi", stack_size=512),
+            ],
+            dynamic_calls=None,
+        )
+        report = get_report(fn_map, config)
+
+        # thread_a must NOT pick up driver_b.c:init (256) or global reset (512)!
+        self.assertEqual(report.threads[0].worst_stack_use, 16 + 24 + 8)
+        # thread_b uses driver_b.c:init (256) + global reset (512)
+        self.assertEqual(report.threads[1].worst_stack_use, 16 + 256 + 512)
+        # foo -> foo.part.0 counts BOTH stack frames (64 + 128 = 192)
+        self.assertEqual(report.threads[2].worst_stack_use, 64 + 128)
+        self.assertEqual([e.title for e in report.threads[2].max_stack_call_path], ["foo", "foo.part.0"])
+        # C++ overloads stay distinct and accumulate (32 + 96 = 128)
+        self.assertEqual(report.threads[3].worst_stack_use, 32 + 96)

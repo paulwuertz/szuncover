@@ -37,9 +37,13 @@ class ThreadStats:
 
 
 def normalize_fn_name(fn_name: str, fn_callee_map: dict[str, FunctionCalleeEntry]) -> str:
+    if fn_name in fn_callee_map:
+        return fn_name
     fn_name_and_path = fn_name.split(":", 1)
-    if fn_name not in fn_callee_map and len(fn_name_and_path) == 2:
+    if len(fn_name_and_path) == 2:
         fn_name = fn_name_and_path[1]
+        if fn_name in fn_callee_map:
+            return fn_name
     if "." in fn_name:  # removes .constprop.0, .isra, ...
         fn_name = fn_name.split(".")[0]
     return fn_name
@@ -80,26 +84,28 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
     for vcg_graph in vcg_graphs:
         tu_title = vcg_graph.title or None
         for n in vcg_graph.nodes:
-            has_function_name = n.label.function_name
-            fn_name = n.label.function_name if has_function_name else n.title
-            if "." in fn_name:  # removes .constprop.0, .isra, ...
-                split_dots = fn_name.split(".")
-                fn_name = split_dots[0]
-            is_symbol_mapped = fn_name in fn_callee_map
-            is_stack_size_defined = is_symbol_mapped and isinstance(fn_callee_map[fn_name].node.label.stack_size, int)
+            symbol_key = n.title
+            has_function_name = bool(n.label and n.label.function_name)
+            display_name = n.label.function_name if has_function_name else n.title
+            if not symbol_key:
+                symbol_key = display_name
+            is_local = ":" in symbol_key and "::" not in symbol_key
+            is_symbol_mapped = symbol_key in fn_callee_map
+            is_stack_size_defined = is_symbol_mapped and isinstance(
+                fn_callee_map[symbol_key].node.label.stack_size, int
+            )
             if not is_symbol_mapped:
-                fn_callee_map[fn_name] = FunctionCalleeEntry(
-                    title=fn_name,
+                fn_callee_map[symbol_key] = FunctionCalleeEntry(
+                    title=display_name,
                     node=n,
                     edges=[],
+                    symbol_key=symbol_key,
+                    is_local=is_local,
                     tu_title=tu_title,
                 )
-            elif not is_stack_size_defined and isinstance(n.label.stack_size, int):
-                fn_callee_map[fn_name].node.label = n.label
-                fn_callee_map[fn_name].tu_title = tu_title
-            else:
-                # TODO add definition or declaration source path?!
-                pass
+            elif not is_stack_size_defined and n.label and isinstance(n.label.stack_size, int):
+                fn_callee_map[symbol_key].node.label = n.label
+                fn_callee_map[symbol_key].tu_title = tu_title
 
     return fn_callee_map
 
@@ -295,8 +301,9 @@ def _deepest_call_tree_impl(
     active_stack: set[int],
     memo: dict[str, tuple[int, list[FunctionCalleeEntry]]],
 ) -> tuple[int, list[FunctionCalleeEntry], set[int]]:
-    if f.title in memo:
-        cached_stack, cached_path = memo[f.title]
+    node_key = f.symbol_key or f.node.title or f.title
+    if node_key in memo:
+        cached_stack, cached_path = memo[node_key]
         return (cached_stack, list(cached_path), set())
 
     node_id = id(f)
@@ -330,7 +337,7 @@ def _deepest_call_tree_impl(
     full_path = [f, *best_path]
 
     if not blocked_ancestors:
-        memo[f.title] = (total_stack, list(full_path))
+        memo[node_key] = (total_stack, list(full_path))
 
     return (total_stack, full_path, blocked_ancestors)
 

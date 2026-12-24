@@ -105,7 +105,7 @@ An audit of `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/r
 ### Symbol Identity & Callgraph Data Model Refactor (`szuncover/calltree.py`, `szuncover/report.py`, `szuncover/diff.py`, `szuncover/boardreport.py`)
 
 - [x] Preserve `VCG_Graph.title` (translation unit) and stop flattening all edges before symbol resolution.
-- [ ] Key `FunctionCalleeEntry` by canonical scoped symbol identity (preserving `<file>:<fn>` for `static` symbols, exact mangled/assembler `node.title` for globals, and distinct nodes for `.part.N` / `.constprop.N` / `.isra.N` / `.cold` clones) instead of stripped bare `fn_name`.
+- [x] Key `FunctionCalleeEntry` by canonical scoped symbol identity (preserving `<file>:<fn>` for `static` symbols, exact mangled/assembler `node.title` for globals, and distinct nodes for `.part.N` / `.constprop.N` / `.isra.N` / `.cold` clones) instead of stripped bare `fn_name`.
 - [ ] Resolve edges per translation unit first (local symbols & clones within the same `.ci` graph), falling back to global symbol lookup across `.ci` files.
 - [ ] Keep `node.title` and `node.label` consistent when upgrading a declaration stub to a definition (or populate `node_declaration` / `node_definition` cleanly) instead of mutating only `node.label`.
 - [ ] Deduplicate identical edges emitted across out-of-line copies of `static inline` header functions while preserving per-TU stack sizes and call sites cleanly.
