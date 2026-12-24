@@ -7,9 +7,11 @@ from datetime import UTC, datetime
 from szuncover.calltree import (
     MissingStats,
     ThreadStats,
+    build_symbol_name_index,
     deepest_call_tree,
     get_total_missings,
     normalize_fn_name,
+    resolve_config_symbol_keys,
     split_file_and_symbol,
 )
 from szuncover.config import SZuncoverConfig
@@ -98,26 +100,49 @@ def format_calltree_markdown(thread: ThreadStats, heading: str = "Calltree") -> 
 
 def get_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverConfig):
     report = FirmwareReport(threads=[], config=config, fn_callee_map=fn_callee_map)
+    name_index = build_symbol_name_index(fn_callee_map)
     for conf_thread_entry in config.threads:
         thread_name = conf_thread_entry.thread_entry_name
         thread_stack_size = conf_thread_entry.stack_size
         stats = MissingStats(unresolved_calls={}, missing_stack_sizes=set(), missing_calls=[])
         threadstats = ThreadStats(config=conf_thread_entry, errors=stats)
 
-        if thread_name in fn_callee_map:
-            threadstats.root = fn_callee_map[thread_name]
-            thread_memo: dict[str, tuple[int, list[FunctionCalleeEntry]]] = {}
-            worst_stack_size, threadstats.max_stack_call_path = deepest_call_tree(
-                threadstats.root, fn_callee_map, stats, memo=thread_memo
-            )
-            threadstats.worst_stack_use = worst_stack_size
-            for fn_key, (fn_worst, _) in thread_memo.items():
-                prev = report.fn_worst_stack_use.get(fn_key)
-                if prev is None or fn_worst > prev:
-                    report.fn_worst_stack_use[fn_key] = fn_worst
-            if worst_stack_size >= thread_stack_size:
+        matched_keys = resolve_config_symbol_keys(
+            thread_name,
+            fn_callee_map,
+            name_index=name_index,
+            warn_ambiguous=True,
+            context="thread",
+        )
+        if matched_keys:
+            best_root: FunctionCalleeEntry | None = None
+            best_worst = -1
+            best_path: list[FunctionCalleeEntry] = []
+            best_stats = stats
+            for candidate_key in matched_keys:
+                candidate_root = fn_callee_map[candidate_key]
+                candidate_stats = MissingStats(unresolved_calls={}, missing_stack_sizes=set(), missing_calls=[])
+                thread_memo: dict[str, tuple[int, list[FunctionCalleeEntry]]] = {}
+                worst_stack_size, max_path = deepest_call_tree(
+                    candidate_root, fn_callee_map, candidate_stats, memo=thread_memo
+                )
+                for fn_key, (fn_worst, _) in thread_memo.items():
+                    prev = report.fn_worst_stack_use.get(fn_key)
+                    if prev is None or fn_worst > prev:
+                        report.fn_worst_stack_use[fn_key] = fn_worst
+                if best_root is None or worst_stack_size > best_worst:
+                    best_root = candidate_root
+                    best_worst = worst_stack_size
+                    best_path = max_path
+                    best_stats = candidate_stats
+
+            threadstats.root = best_root
+            threadstats.worst_stack_use = best_worst
+            threadstats.max_stack_call_path = best_path
+            threadstats.errors = best_stats
+            if best_worst >= thread_stack_size:
                 threadstats.has_overflows = report.has_overflows = True
-            threadstats.stack_use_percent = worst_stack_size / thread_stack_size * 100
+            threadstats.stack_use_percent = best_worst / thread_stack_size * 100
         report.threads += [threadstats]
     return report
 

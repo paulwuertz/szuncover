@@ -8,7 +8,7 @@ from szuncover.calltree import (
     normalize_fn_name,
     split_file_and_symbol,
 )
-from szuncover.config import SZuncoverConfig, ThreadConfig
+from szuncover.config import DynamicCallResolutions, SZuncoverConfig, ThreadConfig
 from szuncover.gcc_vcg_parser import VCG_Parser
 from szuncover.report import get_json_stack_size_report, get_report
 
@@ -345,3 +345,49 @@ edge: { sourcename: "ns::global_fn" targetname: "C:\\\\app\\\\a.cpp:ns::Foo::bar
         self.assertTrue(fn_map["C:\\\\app\\\\a.cpp:ns::Foo::bar"].is_local)
         self.assertFalse(fn_map["ns::global_fn"].is_local)
         self.assertEqual(fn_map["ns::global_fn"].edges[0].resolved_target, "C:\\\\app\\\\a.cpp:ns::Foo::bar")
+
+    def test_config_name_index_supports_file_qualification_and_warns_on_ambiguity(self):
+        tu_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_a.c"
+node: { title: "/app/driver_a.c:worker_thread" label: "worker_thread\\n/app/driver_a.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/driver_a.c:cb" label: "cb\\n/app/driver_a.c:10:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
+edge: { sourcename: "/app/driver_a.c:worker_thread" targetname: "__indirect_call" label: "/app/driver_a.c:2:5" }
+}
+"""
+        )
+        tu_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_b.c"
+node: { title: "/app/driver_b.c:worker_thread" label: "worker_thread\\n/app/driver_b.c:1:1\\n64 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/driver_b.c:cb" label: "cb\\n/app/driver_b.c:10:1\\n128 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
+edge: { sourcename: "/app/driver_b.c:worker_thread" targetname: "__indirect_call" label: "/app/driver_b.c:2:5" }
+}
+"""
+        )
+        dyn_calls = [
+            DynamicCallResolutions(caller="driver_a.c:worker_thread", callees=["driver_a.c:cb"]),
+            DynamicCallResolutions(caller="driver_b.c:worker_thread", callees=["driver_b.c:cb"]),
+        ]
+        fn_map = build_call_graph([tu_a, tu_b], dynamic_calls=dyn_calls)
+        qualified_cfg = SZuncoverConfig(
+            threads=[
+                ThreadConfig(thread_entry_name="driver_a.c:worker_thread", stack_size=256),
+                ThreadConfig(thread_entry_name="driver_b.c:worker_thread", stack_size=256),
+            ],
+            dynamic_calls=dyn_calls,
+        )
+        report = get_report(fn_map, qualified_cfg)
+        self.assertEqual(report.threads[0].worst_stack_use, 16 + 32)
+        self.assertEqual(report.threads[1].worst_stack_use, 64 + 128)
+
+        # Unqualified ambiguous thread name logs a warning naming both candidates
+        ambiguous_cfg = SZuncoverConfig(
+            threads=[ThreadConfig(thread_entry_name="worker_thread", stack_size=256)],
+            dynamic_calls=None,
+        )
+        with self.assertLogs(level="WARNING") as logs:
+            amb_report = get_report(fn_map, ambiguous_cfg)
+        self.assertTrue(any("Ambiguous thread symbol 'worker_thread'" in msg for msg in logs.output))
+        # Conservatively picks worst-case match
+        self.assertEqual(amb_report.threads[0].worst_stack_use, 64 + 128)

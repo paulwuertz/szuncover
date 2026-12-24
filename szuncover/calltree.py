@@ -75,6 +75,81 @@ def normalize_fn_name(fn_name: str, fn_callee_map: dict[str, FunctionCalleeEntry
     return sym_part
 
 
+def _entry_file_candidates(symbol_key: str, entry: FunctionCalleeEntry) -> list[str]:
+    files: list[str] = []
+    if entry.node.label and entry.node.label.file_name:
+        files.append(entry.node.label.file_name)
+    key_file, _ = split_file_and_symbol(symbol_key)
+    if key_file and key_file not in files:
+        files.append(key_file)
+    if entry.tu_title and entry.tu_title not in files:
+        files.append(entry.tu_title)
+    return files
+
+
+def _path_matches_qualifier(full_path: str, qualifier: str) -> bool:
+    norm_full = full_path.replace("\\", "/")
+    norm_qual = qualifier.replace("\\", "/")
+    return norm_full == norm_qual or norm_full.endswith(f"/{norm_qual}")
+
+
+def build_symbol_name_index(fn_callee_map: dict[str, FunctionCalleeEntry]) -> dict[str, list[str]]:
+    index: dict[str, list[str]] = {}
+    for symbol_key in sorted(fn_callee_map):
+        entry = fn_callee_map[symbol_key]
+        if entry.node.title == GCC_INDIRECT_CALL_LABEL:
+            continue
+        _, sym_part = split_file_and_symbol(symbol_key)
+        names = {entry.title, sym_part}
+        if "." in sym_part:
+            names.add(sym_part.split(".")[0])
+        if "." in entry.title:
+            names.add(entry.title.split(".")[0])
+        for name in names:
+            if name:
+                index.setdefault(name, []).append(symbol_key)
+    return index
+
+
+def resolve_config_symbol_keys(
+    query: str,
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    name_index: dict[str, list[str]] | None = None,
+    warn_ambiguous: bool = True,
+    context: str = "config",
+) -> list[str]:
+    if not query:
+        return []
+    if query in fn_callee_map:
+        return [query]
+    if name_index is None:
+        name_index = build_symbol_name_index(fn_callee_map)
+
+    query_file, query_sym = split_file_and_symbol(query)
+    if query_file is not None:
+        candidates = name_index.get(query_sym, [])
+        if not candidates and "." in query_sym:
+            candidates = name_index.get(query_sym.split(".")[0], [])
+        matches = [
+            key
+            for key in candidates
+            if any(
+                _path_matches_qualifier(path, query_file) for path in _entry_file_candidates(key, fn_callee_map[key])
+            )
+        ]
+    else:
+        matches = list(name_index.get(query, []))
+        if not matches and "." in query:
+            matches = list(name_index.get(query.split(".", maxsplit=1)[0], []))
+
+    if len(matches) > 1 and warn_ambiguous:
+        logger.warning(
+            f"Ambiguous {context} symbol '{query}' matched {len(matches)} functions "
+            f"({', '.join(matches)}); qualify with '<file>:{query_sym}' to disambiguate."
+        )
+    return matches
+
+
 def find_files_with_extension(extension: str, top: str):
     for path, _dirlist, filelist in os.walk(top):
         for name in fnmatch.filter(filelist, extension):
@@ -226,28 +301,77 @@ def _append_configured_dynamic_callees(
     callees: list[str | None],
     edge_label: str | None = None,
     fn_callee_map: dict[str, FunctionCalleeEntry] | None = None,
+    name_index: dict[str, list[str]] | None = None,
 ) -> None:
     caller_entry.performs_indirect_call = True
     existing_targets = {edge.targetname for edge in caller_entry.edges}
     for callee in callees:
         if callee is None or callee in existing_targets:
             continue
-        resolved = (
-            _resolve_edge_endpoint(callee, fn_callee_map, tu_title=caller_entry.tu_title)
-            if fn_callee_map is not None
-            else None
-        )
-        caller_entry.edges.append(
-            VCG_Edge(
-                sourcename=caller_entry.symbol_key or caller_entry.title,
-                targetname=callee,
-                label=edge_label,
-                dynamic=True,
-                tu_title=caller_entry.tu_title,
-                resolved_target=resolved,
+        resolved_keys: list[str] = []
+        if fn_callee_map is not None:
+            resolved_keys = resolve_config_symbol_keys(
+                callee,
+                fn_callee_map,
+                name_index=name_index,
+                warn_ambiguous=True,
+                context="dynamic callee",
             )
+            if not resolved_keys:
+                fallback = _resolve_edge_endpoint(callee, fn_callee_map, tu_title=caller_entry.tu_title)
+                if fallback is not None:
+                    resolved_keys = [fallback]
+
+        if resolved_keys:
+            for target_key in resolved_keys:
+                if target_key in existing_targets:
+                    continue
+                caller_entry.edges.append(
+                    VCG_Edge(
+                        sourcename=caller_entry.symbol_key or caller_entry.title,
+                        targetname=target_key,
+                        label=edge_label,
+                        dynamic=True,
+                        tu_title=caller_entry.tu_title,
+                        resolved_target=target_key,
+                    )
+                )
+                existing_targets.add(target_key)
+        else:
+            caller_entry.edges.append(
+                VCG_Edge(
+                    sourcename=caller_entry.symbol_key or caller_entry.title,
+                    targetname=callee,
+                    label=edge_label,
+                    dynamic=True,
+                    tu_title=caller_entry.tu_title,
+                    resolved_target=None,
+                )
+            )
+            existing_targets.add(callee)
+
+
+def _build_dynamic_caller_map(
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    dynamic_calls: list[DynamicCallResolutions] | None,
+    name_index: dict[str, list[str]],
+) -> dict[str, list[str | None]]:
+    dynamic_caller_map: dict[str, list[str | None]] = {}
+    if not dynamic_calls:
+        return dynamic_caller_map
+    for dyn_entry in dynamic_calls:
+        if not dyn_entry.caller:
+            continue
+        matched_callers = resolve_config_symbol_keys(
+            dyn_entry.caller,
+            fn_callee_map,
+            name_index=name_index,
+            warn_ambiguous=True,
+            context="dynamic caller",
         )
-        existing_targets.add(callee)
+        for caller_key in matched_callers:
+            dynamic_caller_map.setdefault(caller_key, []).extend(dyn_entry.callees or [])
+    return dynamic_caller_map
 
 
 def add_fn_calls_to_entries(
@@ -255,13 +379,8 @@ def add_fn_calls_to_entries(
     edges: list[VCG_Edge],
     dynamic_calls: list[DynamicCallResolutions] | None = None,
 ) -> dict[str, FunctionCalleeEntry]:
-    dynamic_caller_map: dict[str, list[str | None]] = {}
-    if dynamic_calls:
-        for dyn_entry in dynamic_calls:
-            if not dyn_entry.caller:
-                continue
-            caller_key = normalize_fn_name(dyn_entry.caller, fn_callee_map)
-            dynamic_caller_map.setdefault(caller_key, []).extend(dyn_entry.callees or [])
+    name_index = build_symbol_name_index(fn_callee_map)
+    dynamic_caller_map = _build_dynamic_caller_map(fn_callee_map, dynamic_calls, name_index)
 
     err_unmatched_edges: set[str] = set()
     resolved_dynamic_callers: set[str] = set()
@@ -279,7 +398,7 @@ def add_fn_calls_to_entries(
                     _append_edge_dedup(caller_entry, e)
                 if caller_key not in resolved_dynamic_callers:
                     _append_configured_dynamic_callees(
-                        caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map
+                        caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map, name_index
                     )
                     resolved_dynamic_callers.add(caller_key)
             else:
@@ -290,7 +409,9 @@ def add_fn_calls_to_entries(
 
     for caller_name, callees in dynamic_caller_map.items():
         if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
-            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map)
+            _append_configured_dynamic_callees(
+                fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map, name_index=name_index
+            )
             resolved_dynamic_callers.add(caller_name)
 
     return fn_callee_map
@@ -301,13 +422,8 @@ def add_vcg_graphs_edges_to_entries(
     vcg_graphs: list[VCG_Graph],
     dynamic_calls: list[DynamicCallResolutions] | None = None,
 ) -> dict[str, FunctionCalleeEntry]:
-    dynamic_caller_map: dict[str, list[str | None]] = {}
-    if dynamic_calls:
-        for dyn_entry in dynamic_calls:
-            if not dyn_entry.caller:
-                continue
-            caller_key = normalize_fn_name(dyn_entry.caller, fn_callee_map)
-            dynamic_caller_map.setdefault(caller_key, []).extend(dyn_entry.callees or [])
+    name_index = build_symbol_name_index(fn_callee_map)
+    dynamic_caller_map = _build_dynamic_caller_map(fn_callee_map, dynamic_calls, name_index)
 
     err_unmatched_edges: set[str] = set()
     resolved_dynamic_callers: set[str] = set()
@@ -330,7 +446,7 @@ def add_vcg_graphs_edges_to_entries(
                         _append_edge_dedup(caller_entry, e)
                     if caller_key not in resolved_dynamic_callers:
                         _append_configured_dynamic_callees(
-                            caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map
+                            caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map, name_index
                         )
                         resolved_dynamic_callers.add(caller_key)
                 else:
@@ -341,7 +457,9 @@ def add_vcg_graphs_edges_to_entries(
 
     for caller_name, callees in dynamic_caller_map.items():
         if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
-            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map)
+            _append_configured_dynamic_callees(
+                fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map, name_index=name_index
+            )
             resolved_dynamic_callers.add(caller_name)
 
     return fn_callee_map
@@ -387,6 +505,7 @@ def get_total_missings(
     for fn in fn_callee_map.values():
         get_missings_fn_stats(fn, fn_callee_map, stats)
     if dynamic_calls:
+        name_index = build_symbol_name_index(fn_callee_map)
         for dyn_entry in dynamic_calls:
             if not dyn_entry.caller:
                 # for a dynamic call confic across many boards i.e.
@@ -395,8 +514,10 @@ def get_total_missings(
                 # with different SDK/HALs with one config, warning
                 # only on missing calls for functions in this MCUs build
                 continue
-            caller_key = normalize_fn_name(dyn_entry.caller, fn_callee_map)
-            if caller_key not in fn_callee_map:
+            matched_callers = resolve_config_symbol_keys(
+                dyn_entry.caller, fn_callee_map, name_index=name_index, warn_ambiguous=False
+            )
+            if not matched_callers:
                 stats.missing_dynamic_callers.add(dyn_entry.caller)
     return stats
 
