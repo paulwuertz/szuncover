@@ -124,7 +124,7 @@ def print_stack_size_report(wildcard_path: str, config: SZuncoverConfig) -> Mult
         for board in multi_report.boards:
             thread = board.report.threads[thread_idx]
             if thread.root:
-                used_str = str(thread.root.worst_stack_use)
+                used_str = str(thread.worst_stack_use)
                 pct_str = f"{thread.stack_use_percent:.1f}%"
                 unresolved_str = str(len(thread.errors.unresolved_calls))
                 missing_su_str = str(len(thread.errors.missing_stack_sizes))
@@ -172,7 +172,7 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
             thread = board.report.threads[thread_idx]
             if thread.root:
                 logger.info(
-                    f"| {board.board_name} | {thread.root.worst_stack_use} | {stack_size} | "
+                    f"| {board.board_name} | {thread.worst_stack_use} | {stack_size} | "
                     f"{thread.stack_use_percent:3.1f}% | {len(thread.errors.unresolved_calls)} | "
                     f"{len(thread.errors.missing_stack_sizes)} |"
                 )
@@ -194,14 +194,14 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
 
         has_thread_overflow = any(thread.has_overflows for _, thread in found_entries)
         note_type = "caution" if has_thread_overflow else "warning"
-        worst_board, worst_thread = max(found_entries, key=lambda pair: pair[1].root.worst_stack_use)
+        worst_board, worst_thread = max(found_entries, key=lambda pair: pair[1].worst_stack_use)
 
         body_parts = [
             format_calltree_markdown(thread, f"{board.board_name} Calltree") for board, thread in found_entries
         ]
         header = f"Worst Calltrees for {conf_thread.thread_entry_name}"
         summary = (
-            f"Peak stack use: {worst_thread.root.worst_stack_use} / {conf_thread.stack_size} bytes "
+            f"Peak stack use: {worst_thread.worst_stack_use} / {conf_thread.stack_size} bytes "
             f"({worst_thread.stack_use_percent:.1f}%) on {worst_board.board_name}, "
             f"expand for {len(found_entries)} board calltrees."
         )

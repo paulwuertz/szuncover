@@ -68,15 +68,15 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(len(report.threads), 3)
 
         t_a = report.threads[0]
-        self.assertEqual(t_a.ref.root.worst_stack_use, 80)
-        self.assertEqual(t_a.current.root.worst_stack_use, 112)
+        self.assertEqual(t_a.ref.worst_stack_use, 80)
+        self.assertEqual(t_a.current.worst_stack_use, 112)
         self.assertEqual(t_a.stack_use_diff, 32)
         self.assertAlmostEqual(t_a.stack_use_percent_diff, 12.5)
         self.assertEqual([e.title for e in t_a.current.max_stack_call_path], ["thread_a", "helper"])
 
         t_b = report.threads[1]
-        self.assertEqual(t_b.ref.root.worst_stack_use, 80)
-        self.assertEqual(t_b.current.root.worst_stack_use, 48)
+        self.assertEqual(t_b.ref.worst_stack_use, 80)
+        self.assertEqual(t_b.current.worst_stack_use, 48)
         self.assertEqual(t_b.stack_use_diff, -32)
         self.assertAlmostEqual(t_b.stack_use_percent_diff, -25.0)
         self.assertEqual(t_b.unresolved_calls_diff, -1)

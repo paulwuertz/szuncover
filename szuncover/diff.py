@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from szuncover.calltree import (
-    NO_WORST_STACK_SIZE_YET,
     ThreadStats,
     get_total_missings,
     normalize_fn_name,
@@ -94,7 +93,7 @@ def get_diff_report(
         stack_use_percent_diff: float | None = None
 
         if current_thread.root and ref_thread.root:
-            stack_use_diff = current_thread.root.worst_stack_use - ref_thread.root.worst_stack_use
+            stack_use_diff = current_thread.worst_stack_use - ref_thread.worst_stack_use
             stack_use_percent_diff = current_thread.stack_use_percent - ref_thread.stack_use_percent
 
         unresolved_calls_diff = len(current_thread.errors.unresolved_calls) - len(ref_thread.errors.unresolved_calls)
@@ -133,8 +132,8 @@ def get_diff_report(
             continue
 
         sz_diff = curr_sz - ref_sz if isinstance(curr_sz, int) and isinstance(ref_sz, int) else None
-        curr_worst = curr_fn.worst_stack_use if curr_fn.worst_stack_use != NO_WORST_STACK_SIZE_YET else None
-        ref_worst = ref_fn.worst_stack_use if ref_fn.worst_stack_use != NO_WORST_STACK_SIZE_YET else None
+        curr_worst = report.fn_worst_stack_use.get(fn_name)
+        ref_worst = ref_report.fn_worst_stack_use.get(fn_name)
         worst_diff = curr_worst - ref_worst if curr_worst is not None and ref_worst is not None else None
 
         fn_stack_diff = FunctionStackDiff(
@@ -180,20 +179,20 @@ def print_stack_size_report(
         thread_fn_name = thread.config.thread_entry_name
         limit_str = str(thread.config.stack_size)
         if thread.current.root and thread.ref.root:
-            curr_use = str(thread.current.root.worst_stack_use)
-            ref_use = str(thread.ref.root.worst_stack_use)
+            curr_use = str(thread.current.worst_stack_use)
+            ref_use = str(thread.ref.worst_stack_use)
             diff_bytes_str = _format_signed_int(thread.stack_use_diff or 0)
             curr_pct_str = f"{thread.current.stack_use_percent:.1f}%"
             diff_pct_str = f"{_format_signed_float(thread.stack_use_percent_diff or 0.0)}%"
             bar = format_progressbar(thread.current.stack_use_percent)
             rows.append([thread_fn_name, ref_use, curr_use, diff_bytes_str, limit_str, curr_pct_str, diff_pct_str, bar])
         elif thread.current.root:
-            curr_use = str(thread.current.root.worst_stack_use)
+            curr_use = str(thread.current.worst_stack_use)
             curr_pct_str = f"{thread.current.stack_use_percent:.1f}%"
             bar = format_progressbar(thread.current.stack_use_percent)
             rows.append([thread_fn_name, "N/A", curr_use, "new", limit_str, curr_pct_str, "new", bar])
         elif thread.ref.root:
-            ref_use = str(thread.ref.root.worst_stack_use)
+            ref_use = str(thread.ref.worst_stack_use)
             bar = format_progressbar(0.0)
             rows.append([thread_fn_name, ref_use, "N/A", "removed", limit_str, "N/A", "removed", bar])
         else:
@@ -292,19 +291,19 @@ def print_markdown_stack_size_report(
             unresolved_diff_str = _format_signed_int(thread.unresolved_calls_diff)
             missing_diff_str = _format_signed_int(thread.missing_stack_sizes_diff)
             logger.info(
-                f"| {thread_fn_name} | {thread.ref.root.worst_stack_use} | {thread.current.root.worst_stack_use} | "
+                f"| {thread_fn_name} | {thread.ref.worst_stack_use} | {thread.current.worst_stack_use} | "
                 f"{diff_bytes_str} | {thread.current.stack_use_percent:3.1f}%% ({diff_pct_str} %%) | "
                 f"{len(thread.current.errors.unresolved_calls)} ({unresolved_diff_str}) | "
                 f"{len(thread.current.errors.missing_stack_sizes)} ({missing_diff_str}) |"
             )
         elif thread.current.root:
             logger.info(
-                f"| {thread_fn_name} | N/A | {thread.current.root.worst_stack_use} | new | "
+                f"| {thread_fn_name} | N/A | {thread.current.worst_stack_use} | new | "
                 f"{thread.current.stack_use_percent:3.1f} %% | {len(thread.current.errors.unresolved_calls)} | "
                 f"{len(thread.current.errors.missing_stack_sizes)} |"
             )
         elif thread.ref.root:
-            logger.info(f"| {thread_fn_name} | {thread.ref.root.worst_stack_use} | N/A | removed | - | - | - |")
+            logger.info(f"| {thread_fn_name} | {thread.ref.worst_stack_use} | N/A | removed | - | - | - |")
         else:
             logger.info(f"| {thread_fn_name} | (function not found in build artifacts) | - | - | - | - | - |")
 
@@ -329,13 +328,13 @@ def print_markdown_stack_size_report(
         if thread.current.root and thread.ref.root:
             diff_bytes_str = _format_signed_int(thread.stack_use_diff or 0)
             summary = (
-                f"Stack usage {thread.ref.root.worst_stack_use} -> {thread.current.root.worst_stack_use} bytes "
+                f"Stack usage {thread.ref.worst_stack_use} -> {thread.current.worst_stack_use} bytes "
                 f"({diff_bytes_str} bytes), expand for calltrees."
             )
         elif thread.current.root:
-            summary = f"New in current build ({thread.current.root.worst_stack_use} bytes), expand for calltree."
+            summary = f"New in current build ({thread.current.worst_stack_use} bytes), expand for calltree."
         else:
-            summary = f"Removed from current build (was {thread.ref.root.worst_stack_use} bytes), expand for calltree."
+            summary = f"Removed from current build (was {thread.ref.worst_stack_use} bytes), expand for calltree."
         logger.info(md_collapsible(note_type, header, summary, "\n".join(body_parts)))
 
     logger.info("### Function stack size changes\n\n")

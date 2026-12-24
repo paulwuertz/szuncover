@@ -77,13 +77,13 @@ class TestBoardReport(unittest.TestCase):
 
         # board_alpha: thread_a = 80, thread_b = 64 (1 unresolved)
         alpha = multi.boards[0].report
-        self.assertEqual(alpha.threads[0].root.worst_stack_use, 80)
-        self.assertEqual(alpha.threads[1].root.worst_stack_use, 64)
+        self.assertEqual(alpha.threads[0].worst_stack_use, 80)
+        self.assertEqual(alpha.threads[1].worst_stack_use, 64)
         self.assertEqual(len(alpha.threads[1].errors.unresolved_calls), 1)
 
         # board_beta: thread_a = 120 (1 missing su), thread_b = None
         beta = multi.boards[1].report
-        self.assertEqual(beta.threads[0].root.worst_stack_use, 120)
+        self.assertEqual(beta.threads[0].worst_stack_use, 120)
         self.assertEqual(len(beta.threads[0].errors.missing_stack_sizes), 1)
         self.assertIsNone(beta.threads[1].root)
 

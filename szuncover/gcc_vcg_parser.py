@@ -41,8 +41,6 @@ class FunctionCalleeEntry:
     title: str
     node: VCG_Node
     edges: list[VCG_Edge]
-    worst_stack_use: int
-    visited: bool
     node_declaration: str | None = None
     node_definition: str | None = None
     performs_indirect_call: bool = False

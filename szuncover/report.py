@@ -10,7 +10,6 @@ from szuncover.calltree import (
     deepest_call_tree,
     get_total_missings,
     normalize_fn_name,
-    reset_node_visits,
 )
 from szuncover.config import SZuncoverConfig
 from szuncover.gcc_vcg_parser import GCC_INDIRECT_CALL_LABEL, FunctionCalleeEntry, VCG_Edge
@@ -32,6 +31,7 @@ class FirmwareReport:
     threads: list[ThreadStats]
     has_overflows: bool = False
     fn_callee_map: dict[str, FunctionCalleeEntry] = field(default_factory=dict)
+    fn_worst_stack_use: dict[str, int] = field(default_factory=dict)
 
 
 def format_progressbar(stack_use_percent: float) -> str:
@@ -85,9 +85,7 @@ def format_calltree_markdown(thread: ThreadStats, heading: str = "Calltree") -> 
     if not thread.root or not thread.max_stack_call_path:
         return f"**{heading}**: not available\n"
     stack_sum = 0
-    lines = [
-        f"**{heading}** ({len(thread.max_stack_call_path)} calls deep, total {thread.root.worst_stack_use} bytes):\n"
-    ]
+    lines = [f"**{heading}** ({len(thread.max_stack_call_path)} calls deep, total {thread.worst_stack_use} bytes):\n"]
     for entry in thread.max_stack_call_path:
         stack_size = (
             entry.node.label.stack_size if entry.node.label and isinstance(entry.node.label.stack_size, int) else 0
@@ -104,14 +102,18 @@ def get_report(fn_callee_map: dict[str, FunctionCalleeEntry], config: SZuncoverC
         thread_stack_size = conf_thread_entry.stack_size
         stats = MissingStats(unresolved_calls={}, missing_stack_sizes=set(), missing_calls=[])
         threadstats = ThreadStats(config=conf_thread_entry, errors=stats)
-        # reset to get correct stats for each thread
-        reset_node_visits(fn_callee_map)
 
         if thread_name in fn_callee_map:
             threadstats.root = fn_callee_map[thread_name]
+            thread_worst_by_fn: dict[str, int] = {}
             worst_stack_size, threadstats.max_stack_call_path = deepest_call_tree(
-                threadstats.root, fn_callee_map, stats
+                threadstats.root, fn_callee_map, stats, worst_stack_by_fn=thread_worst_by_fn
             )
+            threadstats.worst_stack_use = worst_stack_size
+            for fn_key, fn_worst in thread_worst_by_fn.items():
+                prev = report.fn_worst_stack_use.get(fn_key)
+                if prev is None or fn_worst > prev:
+                    report.fn_worst_stack_use[fn_key] = fn_worst
             if worst_stack_size >= thread_stack_size:
                 threadstats.has_overflows = report.has_overflows = True
             threadstats.stack_use_percent = worst_stack_size / thread_stack_size * 100
@@ -146,7 +148,7 @@ def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge]):
         thread_fn_name = thread.config.thread_entry_name
         limit_str = str(thread.config.stack_size)
         if thread.root:
-            used_str = str(thread.root.worst_stack_use)
+            used_str = str(thread.worst_stack_use)
             pct_str = f"{thread.stack_use_percent:.1f}%"
             bar = format_progressbar(thread.stack_use_percent)
             rows.append([thread_fn_name, used_str, limit_str, pct_str, bar])
@@ -198,7 +200,7 @@ def print_markdown_stack_size_report(report: FirmwareReport):
         thread_fn_name = thread.config.thread_entry_name
         if thread.root:
             logger.info(
-                f"| {thread_fn_name} | {thread.root.worst_stack_use} | {thread.stack_use_percent:3.1f}% | "
+                f"| {thread_fn_name} | {thread.worst_stack_use} | {thread.stack_use_percent:3.1f}% | "
                 f"{len(thread.errors.unresolved_calls)} | {len(thread.errors.missing_stack_sizes)} |"
             )
         else:
@@ -374,7 +376,7 @@ def build_json_tag_entry(
                 "stack_size": frame_stack_size,
             })
         stack_report[thread.config.thread_entry_name] = {
-            "max_static_stack_size": thread.root.worst_stack_use,
+            "max_static_stack_size": thread.worst_stack_use,
             "max_stack_size": thread.config.stack_size,
             "call_stack": call_stack,
         }

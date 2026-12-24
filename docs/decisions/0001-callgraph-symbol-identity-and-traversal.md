@@ -97,7 +97,7 @@ An audit of `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/r
 
 ### Traversal & Caching Fixes (`szuncover/calltree.py`, `szuncover/report.py`)
 
-- [ ] Remove mutable `worst_stack_use` and unused `visited` fields from `FunctionCalleeEntry` (and remove dead `reset_node_visits`), moving per-thread traversal results into traversal-local state.
+- [x] Remove mutable `worst_stack_use` and unused `visited` fields from `FunctionCalleeEntry` (and remove dead `reset_node_visits`), moving per-thread traversal results into traversal-local state.
 - [ ] Fix `deepest_call_tree` memoization to cache and return both `worst_stack_use` **and** `worst_call_path` so DAG diamonds and multi-thread shared callees never produce truncated `max_stack_call_path` / JSON `call_stack` entries.
 - [ ] Make memoization cycle-safe: do not permanently cache a node's worst stack use when its computation was constrained by hitting an active cycle ancestor in `visited`.
 - [ ] Collect per-thread `MissingStats` (`unresolved_calls`, `missing_calls`, `missing_stack_sizes`) via full per-thread reachability so Thread 2+ reports accurate missing diagnostics for shared functions.

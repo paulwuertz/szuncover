@@ -51,7 +51,7 @@ class TestDynamicCalls(unittest.TestCase):
 
         # thread_workq: 32 + 16 + max(24, 96) = 144, 0 unresolved calls
         t_workq = report.threads[0]
-        self.assertEqual(t_workq.root.worst_stack_use, 144)
+        self.assertEqual(t_workq.worst_stack_use, 144)
         self.assertEqual(
             [e.title for e in t_workq.max_stack_call_path],
             ["thread_workq", "dispatch", "handler_large"],
@@ -60,7 +60,7 @@ class TestDynamicCalls(unittest.TestCase):
 
         # thread_null_cb: 40 + 0 = 40, 0 unresolved calls
         t_null = report.threads[1]
-        self.assertEqual(t_null.root.worst_stack_use, 40)
+        self.assertEqual(t_null.worst_stack_use, 40)
         self.assertEqual(t_null.errors.unresolved_calls, {})
 
     def test_missing_dynamic_caller_warning_in_stats_and_reports(self):
@@ -103,4 +103,4 @@ class TestDynamicCalls(unittest.TestCase):
         )
         fn_callee_map, _ = self._parse(dynamic_calls)
         report = get_report(fn_callee_map, config)
-        self.assertEqual(report.threads[0].root.worst_stack_use, 48)
+        self.assertEqual(report.threads[0].worst_stack_use, 48)

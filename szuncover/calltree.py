@@ -31,6 +31,7 @@ class ThreadStats:
     errors: MissingStats
     max_stack_call_path: list[FunctionCalleeEntry] | None = None
     root: FunctionCalleeEntry | None = None
+    worst_stack_use: int = NO_WORST_STACK_SIZE_YET
     has_overflows: bool = False
     stack_use_percent: float = 0.0
 
@@ -85,9 +86,7 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
                 fn_callee_map[fn_name] = FunctionCalleeEntry(
                     title=fn_name,
                     node=n,
-                    worst_stack_use=-1,
                     edges=[],
-                    visited=False,
                 )
             elif not is_stack_size_defined and isinstance(n.label.stack_size, int):
                 fn_callee_map[fn_name].node.label = n.label
@@ -157,11 +156,6 @@ def add_fn_calls_to_entries(
     return fn_callee_map
 
 
-def reset_node_visits(fn_callee_map: dict[str, FunctionCalleeEntry]):
-    for fn in fn_callee_map.values():
-        fn.visited = False
-
-
 def get_missings_fn_stats(
     fn: FunctionCalleeEntry,
     fn_callee_map: dict[str, FunctionCalleeEntry],
@@ -213,9 +207,12 @@ def deepest_call_tree(
     fn_callee_map: dict[str, FunctionCalleeEntry],
     stats: MissingStats,
     visited=None,
+    worst_stack_by_fn: dict[str, int] | None = None,
 ) -> tuple[int, list[FunctionCalleeEntry]]:
-    if f.worst_stack_use != NO_WORST_STACK_SIZE_YET:
-        return (f.worst_stack_use, [])
+    if worst_stack_by_fn is None:
+        worst_stack_by_fn = {}
+    if f.title in worst_stack_by_fn:
+        return (worst_stack_by_fn[f.title], [])
     visited = [f] + (visited or [])
     result: tuple[int, list[FunctionCalleeEntry]] = (0, [])
 
@@ -228,11 +225,11 @@ def deepest_call_tree(
             continue
         callee_node = fn_callee_map[callee_name]
         if callee_node not in visited:
-            candidate = deepest_call_tree(callee_node, fn_callee_map, stats, visited)
+            candidate = deepest_call_tree(callee_node, fn_callee_map, stats, visited, worst_stack_by_fn)
             if candidate[0] > result[0]:
                 result = candidate
 
     stack_size = f.node.label.stack_size if isinstance(f.node.label.stack_size, int) else 0
     result = (result[0] + stack_size, [f] + result[1])
-    f.worst_stack_use = result[0]
+    worst_stack_by_fn[f.title] = result[0]
     return result
