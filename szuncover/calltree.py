@@ -202,20 +202,22 @@ def get_total_missings(
     return stats
 
 
-def deepest_call_tree(
+def _deepest_call_tree_impl(
     f: FunctionCalleeEntry,
     fn_callee_map: dict[str, FunctionCalleeEntry],
     stats: MissingStats,
-    visited=None,
-    memo: dict[str, tuple[int, list[FunctionCalleeEntry]]] | None = None,
-) -> tuple[int, list[FunctionCalleeEntry]]:
-    if memo is None:
-        memo = {}
+    active_stack: set[int],
+    memo: dict[str, tuple[int, list[FunctionCalleeEntry]]],
+) -> tuple[int, list[FunctionCalleeEntry], set[int]]:
     if f.title in memo:
         cached_stack, cached_path = memo[f.title]
-        return (cached_stack, list(cached_path))
-    visited = [f] + (visited or [])
-    result: tuple[int, list[FunctionCalleeEntry]] = (0, [])
+        return (cached_stack, list(cached_path), set())
+
+    node_id = id(f)
+    active_stack.add(node_id)
+    best_stack = 0
+    best_path: list[FunctionCalleeEntry] = []
+    blocked_ancestors: set[int] = set()
 
     get_missings_fn_stats(f, fn_callee_map, stats)
     for call_edge in f.edges:
@@ -225,12 +227,40 @@ def deepest_call_tree(
         if callee_name not in fn_callee_map:
             continue
         callee_node = fn_callee_map[callee_name]
-        if callee_node not in visited:
-            candidate = deepest_call_tree(callee_node, fn_callee_map, stats, visited, memo)
-            if candidate[0] > result[0]:
-                result = candidate
+        callee_id = id(callee_node)
+        if callee_id in active_stack:
+            blocked_ancestors.add(callee_id)
+            continue
+        cand_stack, cand_path, cand_blocked = _deepest_call_tree_impl(
+            callee_node, fn_callee_map, stats, active_stack, memo
+        )
+        blocked_ancestors.update(cand_blocked)
+        if cand_stack > best_stack:
+            best_stack = cand_stack
+            best_path = cand_path
+
+    active_stack.remove(node_id)
+    blocked_ancestors.discard(node_id)
 
     stack_size = f.node.label.stack_size if isinstance(f.node.label.stack_size, int) else 0
-    result = (result[0] + stack_size, [f] + result[1])
-    memo[f.title] = (result[0], list(result[1]))
-    return result
+    total_stack = best_stack + stack_size
+    full_path = [f, *best_path]
+
+    if not blocked_ancestors:
+        memo[f.title] = (total_stack, list(full_path))
+
+    return (total_stack, full_path, blocked_ancestors)
+
+
+def deepest_call_tree(
+    f: FunctionCalleeEntry,
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    stats: MissingStats,
+    visited=None,
+    memo: dict[str, tuple[int, list[FunctionCalleeEntry]]] | None = None,
+) -> tuple[int, list[FunctionCalleeEntry]]:
+    if memo is None:
+        memo = {}
+    active_stack = {id(node) for node in (visited or ())}
+    total_stack, full_path, _ = _deepest_call_tree_impl(f, fn_callee_map, stats, active_stack, memo)
+    return (total_stack, full_path)

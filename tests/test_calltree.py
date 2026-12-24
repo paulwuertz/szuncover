@@ -64,3 +64,47 @@ edge: { sourcename: "thread_2" targetname: "shared" label: "/app/app.c:5:5" }
             [f["name"] for f in json_rep["thread_2"]["call_stack"]],
             ["thread_2", "shared", "leaf"],
         )
+
+    def test_cycle_safe_memoization_does_not_poison_other_entries(self):
+        # Cycle: fn_a <-> fn_b, where fn_a -> heavy (500) and fn_b -> small (100).
+        # Entry root calls fn_a first (blocking fn_a while visiting fn_b) and then entry_x -> fn_b.
+        # entry_x -> fn_b MUST still be able to traverse fn_b -> fn_a -> heavy!
+        cycle_graph = """graph: { title: "cycle.c"
+node: { title: "root" label: "root\\n/app/cycle.c:1:1\\n10 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "entry_x" label: "entry_x\\n/app/cycle.c:2:1\\n20 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "fn_a" label: "fn_a\\n/app/cycle.c:10:1\\n30 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "fn_b" label: "fn_b\\n/app/cycle.c:20:1\\n40 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "heavy" label: "heavy\\n/app/cycle.c:30:1\\n500 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "small" label: "small\\n/app/cycle.c:40:1\\n100 bytes (static)\\n0 dynamic objects" shape: box }
+edge: { sourcename: "root" targetname: "fn_a" label: "/app/cycle.c:3:5" }
+edge: { sourcename: "root" targetname: "entry_x" label: "/app/cycle.c:4:5" }
+edge: { sourcename: "entry_x" targetname: "fn_b" label: "/app/cycle.c:5:5" }
+edge: { sourcename: "fn_a" targetname: "fn_b" label: "/app/cycle.c:12:5" }
+edge: { sourcename: "fn_a" targetname: "heavy" label: "/app/cycle.c:13:5" }
+edge: { sourcename: "fn_b" targetname: "fn_a" label: "/app/cycle.c:22:5" }
+edge: { sourcename: "fn_b" targetname: "small" label: "/app/cycle.c:23:5" }
+}
+"""
+        config = SZuncoverConfig(
+            threads=[
+                ThreadConfig(thread_entry_name="root", stack_size=1024),
+                ThreadConfig(thread_entry_name="entry_x", stack_size=1024),
+            ],
+            dynamic_calls=None,
+        )
+        fn_map = _build_map(cycle_graph)
+        report = get_report(fn_map, config)
+
+        t_root, t_x = report.threads
+        # root -> entry_x (20) -> fn_b (40) -> fn_a (30) -> heavy (500) + root (10) = 600
+        self.assertEqual(t_root.worst_stack_use, 10 + 20 + 40 + 30 + 500)
+        self.assertEqual(
+            [e.title for e in t_root.max_stack_call_path],
+            ["root", "entry_x", "fn_b", "fn_a", "heavy"],
+        )
+        # entry_x -> fn_b (40) -> fn_a (30) -> heavy (500) + entry_x (20) = 590
+        self.assertEqual(t_x.worst_stack_use, 20 + 40 + 30 + 500)
+        self.assertEqual(
+            [e.title for e in t_x.max_stack_call_path],
+            ["entry_x", "fn_b", "fn_a", "heavy"],
+        )
