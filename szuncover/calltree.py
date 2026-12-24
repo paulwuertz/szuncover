@@ -23,6 +23,7 @@ class MissingStats:
     missing_calls: list[tuple[str, str]] = field(default_factory=list)
     missing_stack_sizes: set[str] = field(default_factory=set)
     missing_dynamic_callers: set[str] = field(default_factory=set)
+    unbounded_dynamic_stack: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -524,6 +525,8 @@ def get_missings_fn_stats(
     stats = stats or MissingStats(unresolved_calls={})
     if not isinstance(fn.node.label.stack_size, int):
         stats.missing_stack_sizes.add(fn.title)
+    elif fn.node.label.stack_qualifier and fn.node.label.stack_qualifier.strip() == "dynamic":
+        stats.unbounded_dynamic_stack.add(fn.symbol_key or fn.title)
     for call_edge in fn.edges:
         # log indirect calls
         if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:

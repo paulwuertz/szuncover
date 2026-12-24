@@ -260,6 +260,13 @@ def print_stack_size_report(
         f"\t* {len(ref_stats.missing_calls)} -> {len(curr_stats.missing_calls)} functions with missing call matches\n"
         f"\t* {len(ref_stats.unresolved_calls)} -> {len(curr_stats.unresolved_calls)} unresolved dynamic calls\n"
     )
+    if ref_stats.unbounded_dynamic_stack or curr_stats.unbounded_dynamic_stack:
+        logger.warning(
+            f"\t* {len(ref_stats.unbounded_dynamic_stack)} -> {len(curr_stats.unbounded_dynamic_stack)} "
+            f"functions with unbounded dynamic stack (e.g. alloca/VLA):\n"
+        )
+        for fn_name in sorted(curr_stats.unbounded_dynamic_stack):
+            logger.warning(f"\t\t* {fn_name}")
     if ref_stats.missing_dynamic_callers or curr_stats.missing_dynamic_callers:
         logger.warning(
             f"\t* {len(ref_stats.missing_dynamic_callers)} -> {len(curr_stats.missing_dynamic_callers)} "
@@ -396,6 +403,11 @@ def print_markdown_stack_size_report(
         f"functions without stacksize (often from linked libraries)\n"
         f"* {len(ref_stats.missing_calls)} -> {len(curr_stats.missing_calls)} function calls which could not be found\n"
     )
+    if ref_stats.unbounded_dynamic_stack or curr_stats.unbounded_dynamic_stack:
+        logger.info(
+            f"* {len(ref_stats.unbounded_dynamic_stack)} -> {len(curr_stats.unbounded_dynamic_stack)} "
+            f"functions with unbounded dynamic stack (e.g. alloca/VLA)\n"
+        )
     if ref_stats.missing_dynamic_callers or curr_stats.missing_dynamic_callers:
         logger.info(
             f"* {len(ref_stats.missing_dynamic_callers)} -> {len(curr_stats.missing_dynamic_callers)} "
@@ -409,6 +421,16 @@ def print_markdown_stack_size_report(
                 "Configured dynamic callers not found",
                 "Expand to see callers not found in current build",
                 missing_dyn_body,
+            )
+        )
+    if curr_stats.unbounded_dynamic_stack:
+        unbounded_body = "\n* " + "\n* ".join(sorted(curr_stats.unbounded_dynamic_stack))
+        logger.info(
+            md_collapsible(
+                "warning",
+                "Unbounded dynamic stack frames",
+                "Expand to see functions with unbounded dynamic stack in current build",
+                unbounded_body,
             )
         )
 

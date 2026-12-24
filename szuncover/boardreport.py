@@ -144,6 +144,11 @@ def print_stack_size_report(wildcard_path: str, config: SZuncoverConfig) -> Mult
             f"{len(stats.missing_calls)} missing call matches, "
             f"{len(stats.unresolved_calls)} unresolved dynamic calls"
         )
+        if stats.unbounded_dynamic_stack:
+            nr_unbounded = len(stats.unbounded_dynamic_stack)
+            logger.warning(f"\t* {nr_unbounded} functions with unbounded dynamic stack (e.g. alloca/VLA):")
+            for fn_name in sorted(stats.unbounded_dynamic_stack):
+                logger.warning(f"\t\t* {fn_name}")
         if stats.missing_dynamic_callers:
             nr_unmatched = len(stats.missing_dynamic_callers)
             logger.warning(f"\t* {nr_unmatched} configured dynamic calls not found in any .ci file: ")
@@ -220,7 +225,9 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
 
     for board in multi_report.boards:
         stats = get_total_missings(board.report.fn_callee_map, config.dynamic_calls)
-        if not (stats.missing_stack_sizes or stats.missing_calls or stats.unresolved_calls):
+        if not (
+            stats.missing_stack_sizes or stats.missing_calls or stats.unresolved_calls or stats.unbounded_dynamic_stack
+        ):
             continue
         detail_sections: list[str] = []
         if stats.missing_stack_sizes:
@@ -234,6 +241,9 @@ def print_markdown_stack_size_report(wildcard_path: str, config: SZuncoverConfig
                 f"{fn} has {count} dynamic calls" for fn, count in sorted(stats.unresolved_calls.items())
             )
             detail_sections.append(f"**Dynamic calls**\n\n* {unresolved}\n")
+        if stats.unbounded_dynamic_stack:
+            unbounded = "\n* ".join(sorted(stats.unbounded_dynamic_stack))
+            detail_sections.append(f"**Unbounded dynamic stack frames**\n\n* {unbounded}\n")
         logger.info(
             md_collapsible(
                 "warning",

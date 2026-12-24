@@ -208,6 +208,12 @@ def print_stack_size_report(report: FirmwareReport, edges: list[VCG_Edge]):
     logger.warning(f"\t* {len(stats.missing_stack_sizes)} functions with missing stack sizes")
     logger.warning(f"\t* {len(stats.missing_calls)} functions with missing call matches")
     logger.warning(f"\t* {len(stats.unresolved_calls)} unresolved dynamic calls")
+    if stats.unbounded_dynamic_stack:
+        logger.warning(
+            f"\t* {len(stats.unbounded_dynamic_stack)} functions with unbounded dynamic stack (e.g. alloca/VLA):"
+        )
+        for fn_name in sorted(stats.unbounded_dynamic_stack):
+            logger.warning(f"\t\t* {fn_name}")
     if stats.missing_dynamic_callers:
         nr_unfound_dyn_calls = len(stats.missing_dynamic_callers)
         logger.warning(f"\t* {nr_unfound_dyn_calls} configured dynamic call callers not found in any .ci file:")
@@ -267,6 +273,8 @@ def print_markdown_stack_size_report(report: FirmwareReport):
     print(f"* {nrFunctionsWithMissingCalls} function calls which could not be found")
     if nrMissingDynamicCallers:
         print(f"* {nrMissingDynamicCallers} configured dynamic call callers not found in any .ci file")
+    if stats.unbounded_dynamic_stack:
+        print(f"* {len(stats.unbounded_dynamic_stack)} functions with unbounded dynamic stack (e.g. alloca/VLA)")
     # TODO %d dynamic calls are already resolved.\n"
     print("\n**Note**: The number of dynamic calls might be higher then the number of dynamic branch instructions.")
     print("      Like in a workqueue a single dynamic branch can execute more then on work tasks.")
@@ -291,6 +299,13 @@ def print_markdown_stack_size_report(report: FirmwareReport):
             "warning", "Configured dynamic callers not found", missingWarnSummary, missingDynBody
         )
         logger.info(missingDynWarning)
+
+    if stats.unbounded_dynamic_stack:
+        unboundedBody = "\n* " + "\n* ".join(sorted(stats.unbounded_dynamic_stack))
+        unboundedWarning = md_collapsible(
+            "warning", "Unbounded dynamic stack frames", missingWarnSummary, unboundedBody
+        )
+        logger.info(unboundedWarning)
 
     if report.has_overflows:
         sys.exit(1)
