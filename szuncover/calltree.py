@@ -36,17 +36,43 @@ class ThreadStats:
     stack_use_percent: float = 0.0
 
 
+def split_file_and_symbol(raw_name: str) -> tuple[str | None, str]:
+    r"""Split a GCC file-scoped symbol '<file>:<symbol>' into (file, symbol).
+
+    Preserves C++ '::' qualifiers (e.g. 'Foo::bar', '/app/a.cpp:Foo::bar')
+    and Windows drive-letter prefixes (e.g. 'C:\proj\a.c:helper').
+    """
+    if not raw_name:
+        return (None, raw_name)
+
+    idx = len(raw_name) - 1
+    while idx >= 0:
+        if raw_name[idx] == ":":
+            prev_is_colon = idx > 0 and raw_name[idx - 1] == ":"
+            next_is_colon = idx + 1 < len(raw_name) and raw_name[idx + 1] == ":"
+            if prev_is_colon or next_is_colon:
+                idx -= 1
+                continue
+            if idx == 1 and raw_name[0].isalpha() and idx + 1 < len(raw_name) and raw_name[idx + 1] in ("\\", "/"):
+                idx -= 1
+                continue
+            file_part = raw_name[:idx]
+            sym_part = raw_name[idx + 1 :]
+            if file_part and sym_part:
+                return (file_part, sym_part)
+        idx -= 1
+    return (None, raw_name)
+
+
 def normalize_fn_name(fn_name: str, fn_callee_map: dict[str, FunctionCalleeEntry]) -> str:
     if fn_name in fn_callee_map:
         return fn_name
-    fn_name_and_path = fn_name.split(":", 1)
-    if len(fn_name_and_path) == 2:
-        fn_name = fn_name_and_path[1]
-        if fn_name in fn_callee_map:
-            return fn_name
-    if "." in fn_name:  # removes .constprop.0, .isra, ...
-        fn_name = fn_name.split(".")[0]
-    return fn_name
+    _file_part, sym_part = split_file_and_symbol(fn_name)
+    if sym_part in fn_callee_map:
+        return sym_part
+    if "." in sym_part:  # removes .constprop.0, .isra, ...
+        return sym_part.split(".")[0]
+    return sym_part
 
 
 def find_files_with_extension(extension: str, top: str):
@@ -86,10 +112,12 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
         for n in vcg_graph.nodes:
             symbol_key = n.title
             has_function_name = bool(n.label and n.label.function_name)
-            display_name = n.label.function_name if has_function_name else n.title
+            file_part, sym_part = split_file_and_symbol(symbol_key)
+            display_name = n.label.function_name if has_function_name else sym_part
             if not symbol_key:
                 symbol_key = display_name
-            is_local = ":" in symbol_key and "::" not in symbol_key
+                file_part, _ = split_file_and_symbol(symbol_key)
+            is_local = file_part is not None
             has_definition = bool(n.label and isinstance(n.label.stack_size, int))
             source_location = (n.label.file_name if n.label and n.label.file_name else None) or tu_title or n.title
             is_symbol_mapped = symbol_key in fn_callee_map

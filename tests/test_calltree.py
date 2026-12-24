@@ -5,6 +5,8 @@ from szuncover.calltree import (
     build_call_graph,
     get_all_edges_from_vcg_graphs,
     map_vcg_nodes_to_call_entries,
+    normalize_fn_name,
+    split_file_and_symbol,
 )
 from szuncover.config import SZuncoverConfig, ThreadConfig
 from szuncover.gcc_vcg_parser import VCG_Parser
@@ -317,3 +319,29 @@ edge: { sourcename: "/inc/led.h:led_off_dt" targetname: "__indirect_call" label:
                 ("__indirect_call", "/inc/led.h:436:5"),
             ],
         )
+
+    def test_split_file_and_symbol_and_normalize_handle_cpp_and_windows_paths(self):
+        self.assertEqual(split_file_and_symbol("/app/src/led.c:led_off"), ("/app/src/led.c", "led_off"))
+        self.assertEqual(split_file_and_symbol("C:\\proj\\src\\led.c:led_off"), ("C:\\proj\\src\\led.c", "led_off"))
+        self.assertEqual(split_file_and_symbol("C:/proj/src/led.c:led_off"), ("C:/proj/src/led.c", "led_off"))
+        self.assertEqual(split_file_and_symbol("Foo::bar"), (None, "Foo::bar"))
+        self.assertEqual(split_file_and_symbol("/app/a.cpp:ns::Foo::bar"), ("/app/a.cpp", "ns::Foo::bar"))
+        self.assertEqual(
+            split_file_and_symbol("C:\\app\\a.cpp:ns::Foo::bar"),
+            ("C:\\app\\a.cpp", "ns::Foo::bar"),
+        )
+        self.assertEqual(normalize_fn_name("Foo::bar", {}), "Foo::bar")
+        self.assertEqual(normalize_fn_name("C:\\proj\\v1.2\\led.c:led_off.constprop.0", {}), "led_off")
+
+        win_cpp_graph = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "C:\\\\app\\\\a.cpp"
+node: { title: "C:\\\\app\\\\a.cpp:ns::Foo::bar" label: "ns::Foo::bar\\nC:\\\\app\\\\a.cpp:10:1\\n16 bytes (static)" shape: box }
+node: { title: "ns::global_fn" label: "ns::global_fn\\nC:\\\\app\\\\a.cpp:20:1\\n32 bytes (static)" shape: box }
+edge: { sourcename: "ns::global_fn" targetname: "C:\\\\app\\\\a.cpp:ns::Foo::bar" label: "C:\\\\app\\\\a.cpp:22:5" }
+}
+"""
+        )
+        fn_map = build_call_graph([win_cpp_graph])
+        self.assertTrue(fn_map["C:\\\\app\\\\a.cpp:ns::Foo::bar"].is_local)
+        self.assertFalse(fn_map["ns::global_fn"].is_local)
+        self.assertEqual(fn_map["ns::global_fn"].edges[0].resolved_target, "C:\\\\app\\\\a.cpp:ns::Foo::bar")

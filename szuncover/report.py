@@ -10,6 +10,7 @@ from szuncover.calltree import (
     deepest_call_tree,
     get_total_missings,
     normalize_fn_name,
+    split_file_and_symbol,
 )
 from szuncover.config import SZuncoverConfig
 from szuncover.gcc_vcg_parser import GCC_INDIRECT_CALL_LABEL, FunctionCalleeEntry, VCG_Edge
@@ -272,11 +273,8 @@ def print_markdown_stack_size_report(report: FirmwareReport):
 def _get_entry_file(entry: FunctionCalleeEntry) -> str | None:
     if entry.node.label and entry.node.label.file_name:
         return entry.node.label.file_name
-    if ":" in entry.node.title:
-        file_part = entry.node.title.split(":", 1)[0]
-        if file_part:
-            return file_part
-    return None
+    file_part, _ = split_file_and_symbol(entry.node.title)
+    return file_part
 
 
 def _build_fn_ref(name: str, file_name: str | None = None) -> dict[str, str]:
@@ -326,8 +324,7 @@ def build_json_tag_entry(
                 if caller_file:
                     caller_files_by_name[target_name].append(caller_file)
             else:
-                target_parts = edge.targetname.split(":", 1)
-                unmatched_file = target_parts[0] if len(target_parts) == 2 and target_parts[0] else None
+                unmatched_file, _ = split_file_and_symbol(edge.targetname)
                 callees_by_name[caller_name].append({
                     "from": dict(caller_ref),
                     "to": _build_fn_ref(target_name, unmatched_file),
