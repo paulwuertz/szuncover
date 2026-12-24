@@ -90,10 +90,9 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
             if not symbol_key:
                 symbol_key = display_name
             is_local = ":" in symbol_key and "::" not in symbol_key
+            has_definition = bool(n.label and isinstance(n.label.stack_size, int))
+            source_location = (n.label.file_name if n.label and n.label.file_name else None) or tu_title or n.title
             is_symbol_mapped = symbol_key in fn_callee_map
-            is_stack_size_defined = is_symbol_mapped and isinstance(
-                fn_callee_map[symbol_key].node.label.stack_size, int
-            )
             if not is_symbol_mapped:
                 fn_callee_map[symbol_key] = FunctionCalleeEntry(
                     title=display_name,
@@ -101,11 +100,31 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
                     edges=[],
                     symbol_key=symbol_key,
                     is_local=is_local,
+                    node_declaration=None if has_definition else source_location,
+                    node_definition=source_location if has_definition else None,
                     tu_title=tu_title,
                 )
-            elif not is_stack_size_defined and n.label and isinstance(n.label.stack_size, int):
-                fn_callee_map[symbol_key].node.label = n.label
-                fn_callee_map[symbol_key].tu_title = tu_title
+            else:
+                existing = fn_callee_map[symbol_key]
+                is_stack_size_defined = bool(existing.node.label and isinstance(existing.node.label.stack_size, int))
+                if not is_stack_size_defined and has_definition:
+                    if existing.node_declaration is None:
+                        existing.node_declaration = (
+                            (
+                                existing.node.label.file_name
+                                if existing.node.label and existing.node.label.file_name
+                                else None
+                            )
+                            or existing.tu_title
+                            or existing.node.title
+                        )
+                    existing.node = n
+                    if has_function_name:
+                        existing.title = display_name
+                    existing.tu_title = tu_title
+                    existing.node_definition = source_location
+                elif is_stack_size_defined and not has_definition and existing.node_declaration is None:
+                    existing.node_declaration = source_location
 
     return fn_callee_map
 

@@ -252,3 +252,31 @@ edge: { sourcename: "entry_b" targetname: "helper" label: "/app/tu_b.c:2:5" }
         self.assertEqual(entry_a_targets, ["/app/tu_a.c:helper", "global_fn"])
         # entry_b's unqualified edge "helper" must NOT bind to tu_a.c's static helper
         self.assertIsNone(fn_map["entry_b"].edges[0].resolved_target)
+
+    def test_stub_to_definition_upgrade_keeps_node_consistent_and_records_decl_and_def(self):
+        tu_decl = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/caller.c"
+node: { title: "api_fn" label: "api_fn\\n/inc/api.h:12:1" }
+}
+"""
+        )
+        tu_def = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/api.c"
+node: { title: "api_fn" label: "api_fn\\n/app/api.c:42:1\\n48 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        # Stub first, then definition
+        map_a = map_vcg_nodes_to_call_entries([tu_decl, tu_def])
+        entry_a = map_a["api_fn"]
+        self.assertIs(entry_a.node, tu_def.nodes[0])
+        self.assertEqual(entry_a.node_declaration, "/inc/api.h")
+        self.assertEqual(entry_a.node_definition, "/app/api.c")
+        self.assertEqual(entry_a.tu_title, "/app/api.c")
+
+        # Definition first, then stub
+        map_b = map_vcg_nodes_to_call_entries([tu_def, tu_decl])
+        entry_b = map_b["api_fn"]
+        self.assertIs(entry_b.node, tu_def.nodes[0])
+        self.assertEqual(entry_b.node_declaration, "/inc/api.h")
+        self.assertEqual(entry_b.node_definition, "/app/api.c")
