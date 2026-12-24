@@ -110,18 +110,76 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
     return fn_callee_map
 
 
+def _resolve_edge_endpoint(
+    raw_name: str,
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    tu_node_keys: set[str] | None = None,
+    tu_title: str | None = None,
+) -> str | None:
+    # 1. Translation-unit local symbols and clones first
+    if tu_node_keys is not None:
+        if raw_name in tu_node_keys and raw_name in fn_callee_map:
+            return raw_name
+        if tu_title:
+            scoped = f"{tu_title}:{raw_name}"
+            if scoped in tu_node_keys and scoped in fn_callee_map:
+                return scoped
+    elif tu_title:
+        scoped = f"{tu_title}:{raw_name}"
+        if scoped in fn_callee_map:
+            return scoped
+
+    # 2. Exact canonical symbol key match in global map
+    if raw_name in fn_callee_map:
+        entry = fn_callee_map[raw_name]
+        if not entry.is_local or tu_title is None or entry.tu_title == tu_title or raw_name == entry.symbol_key:
+            return raw_name
+
+    # 3. Normalized fallback (only non-local global symbols or same-TU local symbols)
+    normalized = normalize_fn_name(raw_name, fn_callee_map)
+    if normalized in fn_callee_map:
+        entry = fn_callee_map[normalized]
+        if not entry.is_local or tu_title is None or entry.tu_title == tu_title:
+            return normalized
+    return None
+
+
+def resolve_edge_target(
+    call_edge: VCG_Edge,
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+) -> str | None:
+    if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:
+        return None
+    if call_edge.resolved_target and call_edge.resolved_target in fn_callee_map:
+        return call_edge.resolved_target
+    return _resolve_edge_endpoint(call_edge.targetname, fn_callee_map, tu_title=call_edge.tu_title)
+
+
 def _append_configured_dynamic_callees(
     caller_entry: FunctionCalleeEntry,
     callees: list[str | None],
     edge_label: str | None = None,
+    fn_callee_map: dict[str, FunctionCalleeEntry] | None = None,
 ) -> None:
     caller_entry.performs_indirect_call = True
     existing_targets = {edge.targetname for edge in caller_entry.edges}
     for callee in callees:
         if callee is None or callee in existing_targets:
             continue
+        resolved = (
+            _resolve_edge_endpoint(callee, fn_callee_map, tu_title=caller_entry.tu_title)
+            if fn_callee_map is not None
+            else None
+        )
         caller_entry.edges.append(
-            VCG_Edge(sourcename=caller_entry.title, targetname=callee, label=edge_label, dynamic=True)
+            VCG_Edge(
+                sourcename=caller_entry.symbol_key or caller_entry.title,
+                targetname=callee,
+                label=edge_label,
+                dynamic=True,
+                tu_title=caller_entry.tu_title,
+                resolved_target=resolved,
+            )
         )
         existing_targets.add(callee)
 
@@ -143,27 +201,30 @@ def add_fn_calls_to_entries(
     resolved_dynamic_callers: set[str] = set()
 
     for e in edges:
-        fn_name = normalize_fn_name(e.sourcename, fn_callee_map)
-        if fn_name in fn_callee_map:
-            caller_entry = fn_callee_map[fn_name]
+        caller_key = _resolve_edge_endpoint(e.sourcename, fn_callee_map, tu_title=e.tu_title)
+        if caller_key is not None and caller_key in fn_callee_map:
+            caller_entry = fn_callee_map[caller_key]
             if e.targetname == GCC_INDIRECT_CALL_LABEL:
                 caller_entry.performs_indirect_call = True
-            if fn_name in dynamic_caller_map:
+            else:
+                e.resolved_target = _resolve_edge_endpoint(e.targetname, fn_callee_map, tu_title=e.tu_title)
+            if caller_key in dynamic_caller_map:
                 if e.targetname != GCC_INDIRECT_CALL_LABEL:
                     caller_entry.edges.append(e)
-                if fn_name not in resolved_dynamic_callers:
-                    # TODO remove if any indirect calls?
-                    _append_configured_dynamic_callees(caller_entry, dynamic_caller_map[fn_name], e.label)
-                    resolved_dynamic_callers.add(fn_name)
+                if caller_key not in resolved_dynamic_callers:
+                    _append_configured_dynamic_callees(
+                        caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map
+                    )
+                    resolved_dynamic_callers.add(caller_key)
             else:
                 caller_entry.edges.append(e)
         else:
-            err_unmatched_edges.add(fn_name)
+            err_unmatched_edges.add(e.sourcename)
             logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")
 
     for caller_name, callees in dynamic_caller_map.items():
         if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
-            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees)
+            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map)
             resolved_dynamic_callers.add(caller_name)
 
     return fn_callee_map
@@ -187,29 +248,34 @@ def add_vcg_graphs_edges_to_entries(
 
     for vcg_graph in vcg_graphs:
         tu_title = vcg_graph.title or None
+        tu_node_keys = {n.title for n in vcg_graph.nodes if n.title}
         for e in vcg_graph.edges:
             if e.tu_title is None and tu_title is not None:
                 e.tu_title = tu_title
-            fn_name = normalize_fn_name(e.sourcename, fn_callee_map)
-            if fn_name in fn_callee_map:
-                caller_entry = fn_callee_map[fn_name]
+            caller_key = _resolve_edge_endpoint(e.sourcename, fn_callee_map, tu_node_keys, tu_title)
+            if caller_key is not None and caller_key in fn_callee_map:
+                caller_entry = fn_callee_map[caller_key]
                 if e.targetname == GCC_INDIRECT_CALL_LABEL:
                     caller_entry.performs_indirect_call = True
-                if fn_name in dynamic_caller_map:
+                else:
+                    e.resolved_target = _resolve_edge_endpoint(e.targetname, fn_callee_map, tu_node_keys, tu_title)
+                if caller_key in dynamic_caller_map:
                     if e.targetname != GCC_INDIRECT_CALL_LABEL:
                         caller_entry.edges.append(e)
-                    if fn_name not in resolved_dynamic_callers:
-                        _append_configured_dynamic_callees(caller_entry, dynamic_caller_map[fn_name], e.label)
-                        resolved_dynamic_callers.add(fn_name)
+                    if caller_key not in resolved_dynamic_callers:
+                        _append_configured_dynamic_callees(
+                            caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map
+                        )
+                        resolved_dynamic_callers.add(caller_key)
                 else:
                     caller_entry.edges.append(e)
             else:
-                err_unmatched_edges.add(fn_name)
+                err_unmatched_edges.add(e.sourcename)
                 logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")
 
     for caller_name, callees in dynamic_caller_map.items():
         if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
-            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees)
+            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees, fn_callee_map=fn_callee_map)
             resolved_dynamic_callers.add(caller_name)
 
     return fn_callee_map
@@ -241,9 +307,9 @@ def get_missings_fn_stats(
                 stats.unresolved_calls[fn.title] = 1
             continue
         # log missing calls
-        callee_name = normalize_fn_name(call_edge.targetname, fn_callee_map)
-        if callee_name not in fn_callee_map:
-            stats.missing_calls += [(fn.title, callee_name)]
+        callee_key = resolve_edge_target(call_edge, fn_callee_map)
+        if callee_key is None:
+            stats.missing_calls += [(fn.title, normalize_fn_name(call_edge.targetname, fn_callee_map))]
     return stats
 
 
@@ -287,9 +353,9 @@ def collect_reachable_missing_stats(
         for call_edge in current.edges:
             if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:
                 continue
-            callee_name = normalize_fn_name(call_edge.targetname, fn_callee_map)
-            if callee_name in fn_callee_map:
-                callee_node = fn_callee_map[callee_name]
+            callee_key = resolve_edge_target(call_edge, fn_callee_map)
+            if callee_key is not None:
+                callee_node = fn_callee_map[callee_key]
                 if id(callee_node) not in seen:
                     stack.append(callee_node)
     return stats
@@ -315,10 +381,10 @@ def _deepest_call_tree_impl(
     for call_edge in f.edges:
         if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:
             continue
-        callee_name = normalize_fn_name(call_edge.targetname, fn_callee_map)
-        if callee_name not in fn_callee_map:
+        callee_key = resolve_edge_target(call_edge, fn_callee_map)
+        if callee_key is None:
             continue
-        callee_node = fn_callee_map[callee_name]
+        callee_node = fn_callee_map[callee_key]
         callee_id = id(callee_node)
         if callee_id in active_stack:
             blocked_ancestors.add(callee_id)

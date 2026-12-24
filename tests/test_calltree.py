@@ -226,3 +226,29 @@ edge: { sourcename: "_ZN3Foo3barEi" targetname: "_ZN3Foo3barEPKc" label: "/app/d
         self.assertEqual([e.title for e in report.threads[2].max_stack_call_path], ["foo", "foo.part.0"])
         # C++ overloads stay distinct and accumulate (32 + 96 = 128)
         self.assertEqual(report.threads[3].worst_stack_use, 32 + 96)
+
+    def test_per_tu_edge_resolution_prefers_local_then_falls_back_to_global(self):
+        tu_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/tu_a.c"
+node: { title: "entry_a" label: "entry_a\\n/app/tu_a.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/tu_a.c:helper" label: "helper\\n/app/tu_a.c:10:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "global_fn" label: "global_fn" }
+edge: { sourcename: "entry_a" targetname: "helper" label: "/app/tu_a.c:2:5" }
+edge: { sourcename: "entry_a" targetname: "global_fn" label: "/app/tu_a.c:3:5" }
+}
+"""
+        )
+        tu_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/tu_b.c"
+node: { title: "entry_b" label: "entry_b\\n/app/tu_b.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "global_fn" label: "global_fn\\n/app/tu_b.c:20:1\\n64 bytes (static)\\n0 dynamic objects" shape: box }
+edge: { sourcename: "entry_b" targetname: "helper" label: "/app/tu_b.c:2:5" }
+}
+"""
+        )
+        fn_map = build_call_graph([tu_a, tu_b])
+        # entry_a's edge "helper" resolves to TU-local /app/tu_a.c:helper, while "global_fn" falls back globally
+        entry_a_targets = [e.resolved_target for e in fn_map["entry_a"].edges]
+        self.assertEqual(entry_a_targets, ["/app/tu_a.c:helper", "global_fn"])
+        # entry_b's unqualified edge "helper" must NOT bind to tu_a.c's static helper
+        self.assertIsNone(fn_map["entry_b"].edges[0].resolved_target)

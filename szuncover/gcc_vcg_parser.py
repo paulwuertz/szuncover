@@ -28,6 +28,7 @@ class VCG_Edge:
     label: str | None = None
     dynamic: bool = False
     tu_title: str | None = None
+    resolved_target: str | None = None
 
 
 @dataclass
