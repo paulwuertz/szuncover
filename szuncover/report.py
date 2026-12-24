@@ -12,6 +12,7 @@ from szuncover.calltree import (
     get_total_missings,
     normalize_fn_name,
     resolve_config_symbol_keys,
+    resolve_edge_target,
     split_file_and_symbol,
 )
 from szuncover.config import SZuncoverConfig
@@ -332,23 +333,24 @@ def build_json_tag_entry(
                 callees_by_name[caller_name].append({"from": dict(caller_ref), "dynamic": True})
                 continue
 
-            target_name = normalize_fn_name(edge.targetname, report.fn_callee_map)
+            target_key = resolve_edge_target(edge, report.fn_callee_map)
             is_dynamic = bool(edge.dynamic)
-            if target_name in ref_by_name:
-                callee_ref = ref_by_name[target_name]
+            if target_key is not None and target_key in ref_by_name:
+                callee_ref = ref_by_name[target_key]
                 callees_by_name[caller_name].append({
                     "from": dict(caller_ref),
                     "to": dict(callee_ref),
                     "dynamic": is_dynamic,
                 })
-                callers_by_name[target_name].append({
+                callers_by_name[target_key].append({
                     "from": dict(caller_ref),
                     "to": dict(callee_ref),
                     "dynamic": is_dynamic,
                 })
                 if caller_file:
-                    caller_files_by_name[target_name].append(caller_file)
+                    caller_files_by_name[target_key].append(caller_file)
             else:
+                target_name = normalize_fn_name(edge.targetname, report.fn_callee_map)
                 unmatched_file, _ = split_file_and_symbol(edge.targetname)
                 callees_by_name[caller_name].append({
                     "from": dict(caller_ref),

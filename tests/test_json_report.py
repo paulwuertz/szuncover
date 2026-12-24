@@ -9,6 +9,7 @@ from unittest.mock import patch
 from szuncover import boardreport, diff, szuncover
 from szuncover.calltree import (
     add_fn_calls_to_entries,
+    build_call_graph,
     get_all_edges_from_vcg_graphs,
     map_vcg_nodes_to_call_entries,
 )
@@ -386,3 +387,54 @@ class TestJsonReport(unittest.TestCase):
             if HAS_PYDANTIC:
                 Report.model_validate_json(diff_raw)
                 Report.model_validate_json(board_raw)
+
+    def test_json_export_separates_duplicate_static_functions_by_name_and_file(self):
+        tu_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_a.c"
+node: { title: "entry_a" label: "entry_a\\n/app/driver_a.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/driver_a.c:init" label: "init\\n/app/driver_a.c:10:1\\n24 bytes (static)\\n0 dynamic objects" shape: box }
+edge: { sourcename: "entry_a" targetname: "/app/driver_a.c:init" label: "/app/driver_a.c:2:5" }
+}
+"""
+        )
+        tu_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/driver_b.c"
+node: { title: "entry_b" label: "entry_b\\n/app/driver_b.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "/app/driver_b.c:init" label: "init\\n/app/driver_b.c:10:1\\n64 bytes (static)\\n0 dynamic objects" shape: box }
+edge: { sourcename: "entry_b" targetname: "/app/driver_b.c:init" label: "/app/driver_b.c:2:5" }
+}
+"""
+        )
+        cfg = SZuncoverConfig(
+            threads=[
+                ThreadConfig(thread_entry_name="entry_a", stack_size=256),
+                ThreadConfig(thread_entry_name="entry_b", stack_size=256),
+            ],
+            dynamic_calls=None,
+        )
+        report = get_report(build_call_graph([tu_a, tu_b]), cfg)
+        exported = get_json_stack_size_report(report, tag="static_dup")["static_dup"]
+        inits = {(f["name"], f["file"]): f for f in exported["functions"] if f["name"] == "init"}
+        self.assertEqual(set(inits.keys()), {("init", "/app/driver_a.c"), ("init", "/app/driver_b.c")})
+        self.assertEqual(inits[("init", "/app/driver_a.c")]["stack_size"], 24)
+        self.assertEqual(inits[("init", "/app/driver_b.c")]["stack_size"], 64)
+        self.assertEqual(
+            inits[("init", "/app/driver_a.c")]["callers"],
+            [
+                {
+                    "from": {"name": "entry_a", "file": "/app/driver_a.c"},
+                    "to": {"name": "init", "file": "/app/driver_a.c"},
+                    "dynamic": False,
+                }
+            ],
+        )
+        self.assertEqual(
+            inits[("init", "/app/driver_b.c")]["callers"],
+            [
+                {
+                    "from": {"name": "entry_b", "file": "/app/driver_b.c"},
+                    "to": {"name": "init", "file": "/app/driver_b.c"},
+                    "dynamic": False,
+                }
+            ],
+        )

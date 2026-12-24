@@ -57,6 +57,7 @@ class FunctionStackDiff:
     current_worst_stack_use: int | None
     ref_worst_stack_use: int | None
     worst_stack_use_diff: int | None
+    file: str | None = None
 
 
 @dataclass
@@ -136,6 +137,9 @@ def get_diff_report(
         ref_worst = ref_report.fn_worst_stack_use.get(fn_name)
         worst_diff = curr_worst - ref_worst if curr_worst is not None and ref_worst is not None else None
 
+        fn_file = (curr_fn.node.label.file_name if curr_fn.node.label and curr_fn.node.label.file_name else None) or (
+            ref_fn.node.label.file_name if ref_fn.node.label and ref_fn.node.label.file_name else None
+        )
         fn_stack_diff = FunctionStackDiff(
             name=fn_name,
             current_stack_size=curr_sz,
@@ -144,6 +148,7 @@ def get_diff_report(
             current_worst_stack_use=curr_worst,
             ref_worst_stack_use=ref_worst,
             worst_stack_use_diff=worst_diff,
+            file=fn_file,
         )
         changed_functions.append(fn_stack_diff)
 

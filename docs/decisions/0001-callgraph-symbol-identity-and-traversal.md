@@ -111,7 +111,7 @@ An audit of `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/r
 - [x] Deduplicate identical edges emitted across out-of-line copies of `static inline` header functions while preserving per-TU stack sizes and call sites cleanly.
 - [x] Fix `normalize_fn_name` / symbol parsing to avoid corrupting C++ `::` qualifiers and Windows drive-letter paths (`C:\...`), and make node/edge key normalization consistent between `map_vcg_nodes_to_call_entries` and `add_fn_calls_to_entries`.
 - [x] Add a secondary name lookup index for `config.threads` and `config.dynamic_calls`, supporting `<file>:<fn>` qualification and logging warnings when an unqualified name matches multiple functions.
-- [ ] Update `diff.py` and JSON export (`report.py`) to match and diff functions by `(name, file)` / canonical key so duplicate `static` functions compare deterministically across builds.
+- [x] Update `diff.py` and JSON export (`report.py`) to match and diff functions by `(name, file)` / canonical key so duplicate `static` functions compare deterministically across builds.
 
 ### Dynamic Calls & Stack Diagnostics (`szuncover/calltree.py`, `szuncover/report.py`, `szuncover/diff.py`, `szuncover/boardreport.py`)
 
