@@ -123,6 +123,11 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
                         existing.title = display_name
                     existing.tu_title = tu_title
                     existing.node_definition = source_location
+                elif existing.is_local and is_stack_size_defined and has_definition:
+                    if n.label.stack_size > existing.node.label.stack_size:
+                        existing.node = n
+                        existing.tu_title = tu_title
+                        existing.node_definition = source_location
                 elif is_stack_size_defined and not has_definition and existing.node_declaration is None:
                     existing.node_declaration = source_location
 
@@ -172,6 +177,20 @@ def resolve_edge_target(
     if call_edge.resolved_target and call_edge.resolved_target in fn_callee_map:
         return call_edge.resolved_target
     return _resolve_edge_endpoint(call_edge.targetname, fn_callee_map, tu_title=call_edge.tu_title)
+
+
+def _append_edge_dedup(caller_entry: FunctionCalleeEntry, edge: VCG_Edge) -> bool:
+    edge_target = edge.resolved_target or edge.targetname
+    for existing in caller_entry.edges:
+        existing_target = existing.resolved_target or existing.targetname
+        if existing_target != edge_target or existing.dynamic != edge.dynamic:
+            continue
+        if edge.label is not None and existing.label == edge.label:
+            return False
+        if edge.label is None and existing.label is None and edge.tu_title != existing.tu_title:
+            return False
+    caller_entry.edges.append(edge)
+    return True
 
 
 def _append_configured_dynamic_callees(
@@ -229,14 +248,14 @@ def add_fn_calls_to_entries(
                 e.resolved_target = _resolve_edge_endpoint(e.targetname, fn_callee_map, tu_title=e.tu_title)
             if caller_key in dynamic_caller_map:
                 if e.targetname != GCC_INDIRECT_CALL_LABEL:
-                    caller_entry.edges.append(e)
+                    _append_edge_dedup(caller_entry, e)
                 if caller_key not in resolved_dynamic_callers:
                     _append_configured_dynamic_callees(
                         caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map
                     )
                     resolved_dynamic_callers.add(caller_key)
             else:
-                caller_entry.edges.append(e)
+                _append_edge_dedup(caller_entry, e)
         else:
             err_unmatched_edges.add(e.sourcename)
             logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")
@@ -280,14 +299,14 @@ def add_vcg_graphs_edges_to_entries(
                     e.resolved_target = _resolve_edge_endpoint(e.targetname, fn_callee_map, tu_node_keys, tu_title)
                 if caller_key in dynamic_caller_map:
                     if e.targetname != GCC_INDIRECT_CALL_LABEL:
-                        caller_entry.edges.append(e)
+                        _append_edge_dedup(caller_entry, e)
                     if caller_key not in resolved_dynamic_callers:
                         _append_configured_dynamic_callees(
                             caller_entry, dynamic_caller_map[caller_key], e.label, fn_callee_map
                         )
                         resolved_dynamic_callers.add(caller_key)
                 else:
-                    caller_entry.edges.append(e)
+                    _append_edge_dedup(caller_entry, e)
             else:
                 err_unmatched_edges.add(e.sourcename)
                 logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")

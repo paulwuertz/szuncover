@@ -280,3 +280,40 @@ node: { title: "api_fn" label: "api_fn\\n/app/api.c:42:1\\n48 bytes (static)\\n0
         self.assertIs(entry_b.node, tu_def.nodes[0])
         self.assertEqual(entry_b.node_declaration, "/inc/api.h")
         self.assertEqual(entry_b.node_definition, "/app/api.c")
+
+    def test_static_inline_header_copies_deduplicate_edges_and_keep_max_stack(self):
+        tu_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/tu_a.c"
+node: { title: "/inc/led.h:led_off_dt" label: "led_off_dt\\n/inc/led.h:432:19\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "gpio_pin_set" label: "gpio_pin_set\\n/drv/gpio.c:10:1\\n24 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
+edge: { sourcename: "/inc/led.h:led_off_dt" targetname: "gpio_pin_set" label: "/inc/led.h:435:5" }
+edge: { sourcename: "/inc/led.h:led_off_dt" targetname: "gpio_pin_set" label: "/inc/led.h:440:5" }
+edge: { sourcename: "/inc/led.h:led_off_dt" targetname: "__indirect_call" label: "/inc/led.h:436:5" }
+}
+"""
+        )
+        tu_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/tu_b.c"
+node: { title: "/inc/led.h:led_off_dt" label: "led_off_dt\\n/inc/led.h:432:19\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "gpio_pin_set" label: "gpio_pin_set" }
+node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
+edge: { sourcename: "/inc/led.h:led_off_dt" targetname: "gpio_pin_set" label: "/inc/led.h:435:5" }
+edge: { sourcename: "/inc/led.h:led_off_dt" targetname: "__indirect_call" label: "/inc/led.h:436:5" }
+}
+"""
+        )
+        fn_map = build_call_graph([tu_a, tu_b])
+        led_entry = fn_map["/inc/led.h:led_off_dt"]
+        # Keeps worst-case stack frame across TUs (32 > 16)
+        self.assertEqual(led_entry.node.label.stack_size, 32)
+        # Deduplicates identical header call sites across TUs while preserving distinct line 435 vs 440
+        self.assertEqual(len(led_entry.edges), 3)
+        self.assertEqual(
+            [(e.targetname, e.label) for e in led_entry.edges],
+            [
+                ("gpio_pin_set", "/inc/led.h:435:5"),
+                ("gpio_pin_set", "/inc/led.h:440:5"),
+                ("__indirect_call", "/inc/led.h:436:5"),
+            ],
+        )
