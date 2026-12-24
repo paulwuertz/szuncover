@@ -7,11 +7,10 @@ from datetime import UTC, datetime
 from pathlib import PurePath
 
 from szuncover.calltree import (
-    add_fn_calls_to_entries,
+    build_call_graph,
     get_all_edges_from_vcg_graphs,
     get_total_missings,
     get_vcg_graphs_from_build_dir,
-    map_vcg_nodes_to_call_entries,
 )
 from szuncover.config import SZuncoverConfig
 from szuncover.gcc_vcg_parser import VCG_Edge
@@ -89,9 +88,8 @@ def get_board_report(wildcard_path: str, config: SZuncoverConfig) -> MultiBoardR
 
     for board_name, build_dir in board_dirs:
         vcg_graphs = get_vcg_graphs_from_build_dir(build_dir)
+        fn_callee_map = build_call_graph(vcg_graphs, config.dynamic_calls)
         edges = get_all_edges_from_vcg_graphs(vcg_graphs)
-        call_entries = map_vcg_nodes_to_call_entries(vcg_graphs)
-        fn_callee_map = add_fn_calls_to_entries(call_entries, edges, config.dynamic_calls)
         report = get_report(fn_callee_map, config)
         boards.append(
             BoardBuildReport(

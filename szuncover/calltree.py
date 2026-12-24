@@ -65,15 +65,20 @@ def get_vcg_graphs_from_build_dir(build_dir: str) -> list[VCG_Graph]:
 
 
 def get_all_edges_from_vcg_graphs(vcg_graphs: list[VCG_Graph]) -> list[VCG_Edge]:
-    all_edges = []
+    all_edges: list[VCG_Edge] = []
     for vcg_graph in vcg_graphs:
-        all_edges += vcg_graph.edges
+        tu_title = vcg_graph.title or None
+        for edge in vcg_graph.edges:
+            if edge.tu_title is None and tu_title is not None:
+                edge.tu_title = tu_title
+            all_edges.append(edge)
     return all_edges
 
 
 def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, FunctionCalleeEntry]:
     fn_callee_map: dict[str, FunctionCalleeEntry] = {}
     for vcg_graph in vcg_graphs:
+        tu_title = vcg_graph.title or None
         for n in vcg_graph.nodes:
             has_function_name = n.label.function_name
             fn_name = n.label.function_name if has_function_name else n.title
@@ -87,9 +92,11 @@ def map_vcg_nodes_to_call_entries(vcg_graphs: list[VCG_Graph]) -> dict[str, Func
                     title=fn_name,
                     node=n,
                     edges=[],
+                    tu_title=tu_title,
                 )
             elif not is_stack_size_defined and isinstance(n.label.stack_size, int):
                 fn_callee_map[fn_name].node.label = n.label
+                fn_callee_map[fn_name].tu_title = tu_title
             else:
                 # TODO add definition or declaration source path?!
                 pass
@@ -154,6 +161,60 @@ def add_fn_calls_to_entries(
             resolved_dynamic_callers.add(caller_name)
 
     return fn_callee_map
+
+
+def add_vcg_graphs_edges_to_entries(
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    vcg_graphs: list[VCG_Graph],
+    dynamic_calls: list[DynamicCallResolutions] | None = None,
+) -> dict[str, FunctionCalleeEntry]:
+    dynamic_caller_map: dict[str, list[str | None]] = {}
+    if dynamic_calls:
+        for dyn_entry in dynamic_calls:
+            if not dyn_entry.caller:
+                continue
+            caller_key = normalize_fn_name(dyn_entry.caller, fn_callee_map)
+            dynamic_caller_map.setdefault(caller_key, []).extend(dyn_entry.callees or [])
+
+    err_unmatched_edges: set[str] = set()
+    resolved_dynamic_callers: set[str] = set()
+
+    for vcg_graph in vcg_graphs:
+        tu_title = vcg_graph.title or None
+        for e in vcg_graph.edges:
+            if e.tu_title is None and tu_title is not None:
+                e.tu_title = tu_title
+            fn_name = normalize_fn_name(e.sourcename, fn_callee_map)
+            if fn_name in fn_callee_map:
+                caller_entry = fn_callee_map[fn_name]
+                if e.targetname == GCC_INDIRECT_CALL_LABEL:
+                    caller_entry.performs_indirect_call = True
+                if fn_name in dynamic_caller_map:
+                    if e.targetname != GCC_INDIRECT_CALL_LABEL:
+                        caller_entry.edges.append(e)
+                    if fn_name not in resolved_dynamic_callers:
+                        _append_configured_dynamic_callees(caller_entry, dynamic_caller_map[fn_name], e.label)
+                        resolved_dynamic_callers.add(fn_name)
+                else:
+                    caller_entry.edges.append(e)
+            else:
+                err_unmatched_edges.add(fn_name)
+                logger.debug(f"err #{len(err_unmatched_edges)} no node matches call edge: {e}")
+
+    for caller_name, callees in dynamic_caller_map.items():
+        if caller_name in fn_callee_map and caller_name not in resolved_dynamic_callers:
+            _append_configured_dynamic_callees(fn_callee_map[caller_name], callees)
+            resolved_dynamic_callers.add(caller_name)
+
+    return fn_callee_map
+
+
+def build_call_graph(
+    vcg_graphs: list[VCG_Graph],
+    dynamic_calls: list[DynamicCallResolutions] | None = None,
+) -> dict[str, FunctionCalleeEntry]:
+    call_entries = map_vcg_nodes_to_call_entries(vcg_graphs)
+    return add_vcg_graphs_edges_to_entries(call_entries, vcg_graphs, dynamic_calls)
 
 
 def get_missings_fn_stats(

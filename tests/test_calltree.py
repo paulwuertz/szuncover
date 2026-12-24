@@ -2,6 +2,7 @@ import unittest
 
 from szuncover.calltree import (
     add_fn_calls_to_entries,
+    build_call_graph,
     get_all_edges_from_vcg_graphs,
     map_vcg_nodes_to_call_entries,
 )
@@ -144,3 +145,24 @@ edge: { sourcename: "shared" targetname: "unmatched_sym" label: "/app/shared.c:3
             self.assertEqual(thread.errors.unresolved_calls, {"shared": 1})
             self.assertEqual(thread.errors.missing_stack_sizes, {"ext_no_su"})
             self.assertEqual(thread.errors.missing_calls, [("shared", "unmatched_sym")])
+
+    def test_build_call_graph_preserves_tu_provenance(self):
+        tu_a = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/tu_a.c"
+node: { title: "entry_a" label: "entry_a\\n/app/tu_a.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "callee_b" label: "callee_b" }
+edge: { sourcename: "entry_a" targetname: "callee_b" label: "/app/tu_a.c:2:5" }
+}
+"""
+        )
+        tu_b = VCG_Parser.parse_vcg_graph(
+            """graph: { title: "/app/tu_b.c"
+node: { title: "callee_b" label: "callee_b\\n/app/tu_b.c:10:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+}
+"""
+        )
+        fn_map = build_call_graph([tu_a, tu_b])
+        self.assertEqual(fn_map["entry_a"].tu_title, "/app/tu_a.c")
+        self.assertEqual(fn_map["callee_b"].tu_title, "/app/tu_b.c")
+        self.assertEqual(len(fn_map["entry_a"].edges), 1)
+        self.assertEqual(fn_map["entry_a"].edges[0].tu_title, "/app/tu_a.c")
