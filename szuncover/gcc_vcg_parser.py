@@ -149,11 +149,11 @@ class VCG_Parser:
         for line in lines[1:]:
             line = line.removesuffix(" }")
             if line.startswith("node: { "):
-                node_str = line.replace("^node: { ", "")
+                node_str = line.removeprefix("node: { ")
                 n = VCG_Parser.parse_node(node_str)
                 nodes += [n]
             elif line.startswith("edge: { "):
-                edge_str = line.replace("edge: { ", "")
+                edge_str = line.removeprefix("edge: { ")
                 e = VCG_Parser.parse_edge(edge_str)
                 edges += [e]
             elif line.startswith("}"):
