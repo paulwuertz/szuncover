@@ -69,14 +69,21 @@ class VCG_Parser:
             return VCG_Label(
                 function_name=function_name,
             )
-        if function_name and line and column and file_name and len(vcg_label_lines) == 2:
+        if function_name and line is not None and column is not None and file_name and len(vcg_label_lines) == 2:
             return VCG_Label(
                 function_name=function_name,
                 file_name=file_name,
                 line=line,
                 column=column,
             )
-        elif function_name and line and column and file_name and stack_size and stack_qualifier:
+        elif (
+            function_name
+            and line is not None
+            and column is not None
+            and file_name
+            and stack_size is not None
+            and stack_qualifier
+        ):
             return VCG_Label(
                 function_name=function_name,
                 file_name=file_name,

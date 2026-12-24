@@ -91,7 +91,7 @@ An audit of `szuncover/gcc_vcg_parser.py`, `szuncover/calltree.py`, `szuncover/r
 
 ### Parser Fixes (`szuncover/gcc_vcg_parser.py`)
 
-- [ ] Replace truthiness checks on `line`, `column`, and `stack_size` in `VCG_Parser.parse_vcg_label_attributes` with explicit `is not None` checks so `0 bytes (static)` and `:0:0` nodes parse cleanly instead of returning an empty `VCG_Label()`.
+- [x] Replace truthiness checks on `line`, `column`, and `stack_size` in `VCG_Parser.parse_vcg_label_attributes` with explicit `is not None` checks so `0 bytes (static)` and `:0:0` nodes parse cleanly instead of returning an empty `VCG_Label()`.
 - [ ] Replace broken `line.replace("^node: { ", "")` in `VCG_Parser.parse_vcg_graph` with `line.removeprefix("node: { ")`.
 - [ ] Add unit tests covering `0 bytes (static)` leaf functions, `:0:0` compiler-generated functions, C++ mangled names, and Windows drive-letter source paths.
 
