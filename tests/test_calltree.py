@@ -108,3 +108,39 @@ edge: { sourcename: "fn_b" targetname: "small" label: "/app/cycle.c:23:5" }
             [e.title for e in t_x.max_stack_call_path],
             ["entry_x", "fn_b", "fn_a", "heavy"],
         )
+
+    def test_per_thread_reachable_missing_stats_across_shared_subtrees_and_diamonds(self):
+        shared_missing_graph = """graph: { title: "shared.c"
+node: { title: "t1" label: "t1\\n/app/shared.c:1:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "t2" label: "t2\\n/app/shared.c:2:1\\n16 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "left" label: "left\\n/app/shared.c:10:1\\n8 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "right" label: "right\\n/app/shared.c:20:1\\n8 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "shared" label: "shared\\n/app/shared.c:30:1\\n32 bytes (static)\\n0 dynamic objects" shape: box }
+node: { title: "ext_no_su" label: "ext_no_su" }
+node: { title: "__indirect_call" label: "Indirect Call Placeholder" shape: ellipse }
+edge: { sourcename: "t1" targetname: "left" label: "/app/shared.c:3:5" }
+edge: { sourcename: "t1" targetname: "right" label: "/app/shared.c:4:5" }
+edge: { sourcename: "left" targetname: "shared" label: "/app/shared.c:12:5" }
+edge: { sourcename: "right" targetname: "shared" label: "/app/shared.c:22:5" }
+edge: { sourcename: "t2" targetname: "shared" label: "/app/shared.c:5:5" }
+edge: { sourcename: "shared" targetname: "__indirect_call" label: "/app/shared.c:31:5" }
+edge: { sourcename: "shared" targetname: "ext_no_su" label: "/app/shared.c:32:5" }
+edge: { sourcename: "shared" targetname: "unmatched_sym" label: "/app/shared.c:33:5" }
+}
+"""
+        config = SZuncoverConfig(
+            threads=[
+                ThreadConfig(thread_entry_name="t1", stack_size=256),
+                ThreadConfig(thread_entry_name="t2", stack_size=256),
+            ],
+            dynamic_calls=None,
+        )
+        fn_map = _build_map(shared_missing_graph)
+        report = get_report(fn_map, config)
+
+        for thread in report.threads:
+            # Diamond in t1 must NOT double-count shared's indirect/missing calls,
+            # and t2 must still report full diagnostics for shared!
+            self.assertEqual(thread.errors.unresolved_calls, {"shared": 1})
+            self.assertEqual(thread.errors.missing_stack_sizes, {"ext_no_su"})
+            self.assertEqual(thread.errors.missing_calls, [("shared", "unmatched_sym")])

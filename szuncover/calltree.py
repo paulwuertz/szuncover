@@ -202,10 +202,35 @@ def get_total_missings(
     return stats
 
 
+def collect_reachable_missing_stats(
+    root: FunctionCalleeEntry,
+    fn_callee_map: dict[str, FunctionCalleeEntry],
+    stats: MissingStats | None = None,
+) -> MissingStats:
+    stats = stats or MissingStats(unresolved_calls={})
+    seen: set[int] = set()
+    stack: list[FunctionCalleeEntry] = [root]
+    while stack:
+        current = stack.pop()
+        current_id = id(current)
+        if current_id in seen:
+            continue
+        seen.add(current_id)
+        get_missings_fn_stats(current, fn_callee_map, stats)
+        for call_edge in current.edges:
+            if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:
+                continue
+            callee_name = normalize_fn_name(call_edge.targetname, fn_callee_map)
+            if callee_name in fn_callee_map:
+                callee_node = fn_callee_map[callee_name]
+                if id(callee_node) not in seen:
+                    stack.append(callee_node)
+    return stats
+
+
 def _deepest_call_tree_impl(
     f: FunctionCalleeEntry,
     fn_callee_map: dict[str, FunctionCalleeEntry],
-    stats: MissingStats,
     active_stack: set[int],
     memo: dict[str, tuple[int, list[FunctionCalleeEntry]]],
 ) -> tuple[int, list[FunctionCalleeEntry], set[int]]:
@@ -219,7 +244,6 @@ def _deepest_call_tree_impl(
     best_path: list[FunctionCalleeEntry] = []
     blocked_ancestors: set[int] = set()
 
-    get_missings_fn_stats(f, fn_callee_map, stats)
     for call_edge in f.edges:
         if call_edge.targetname == GCC_INDIRECT_CALL_LABEL:
             continue
@@ -231,9 +255,7 @@ def _deepest_call_tree_impl(
         if callee_id in active_stack:
             blocked_ancestors.add(callee_id)
             continue
-        cand_stack, cand_path, cand_blocked = _deepest_call_tree_impl(
-            callee_node, fn_callee_map, stats, active_stack, memo
-        )
+        cand_stack, cand_path, cand_blocked = _deepest_call_tree_impl(callee_node, fn_callee_map, active_stack, memo)
         blocked_ancestors.update(cand_blocked)
         if cand_stack > best_stack:
             best_stack = cand_stack
@@ -255,12 +277,14 @@ def _deepest_call_tree_impl(
 def deepest_call_tree(
     f: FunctionCalleeEntry,
     fn_callee_map: dict[str, FunctionCalleeEntry],
-    stats: MissingStats,
+    stats: MissingStats | None = None,
     visited=None,
     memo: dict[str, tuple[int, list[FunctionCalleeEntry]]] | None = None,
 ) -> tuple[int, list[FunctionCalleeEntry]]:
+    if stats is not None:
+        collect_reachable_missing_stats(f, fn_callee_map, stats)
     if memo is None:
         memo = {}
     active_stack = {id(node) for node in (visited or ())}
-    total_stack, full_path, _ = _deepest_call_tree_impl(f, fn_callee_map, stats, active_stack, memo)
+    total_stack, full_path, _ = _deepest_call_tree_impl(f, fn_callee_map, active_stack, memo)
     return (total_stack, full_path)
